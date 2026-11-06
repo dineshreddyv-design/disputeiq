@@ -19,3 +19,16 @@
 - Card numbers: an instrument's `masked_id` may hold at most 4 digits; full or spaced card numbers are rejected.
 - Relative SQLite paths in `DATABASE_URL` resolve from the repo root, so scripts work from any folder.
 - Tests: 20 new (schema, round trip, constraints, masking, audit immutability via ORM, bulk and raw SQL).
+
+### Step 3: Synthetic seed data
+- `data/seed`: 3 synthetic members (Rahul M., Priya S., Arjun K.), 7 instruments, 22 merchants, 500 transactions
+  over 90 days (9 Aug – 6 Nov 2026), fixed random seed so every run produces identical data.
+- Rahul's six mockup rows are exact: Swiggy ₹486 UPI, BigBasket ₹2,340 credit, Uber ₹312 UPI, Myntra ₹1,899
+  credit (refunded 4 Nov), Amazon.in ₹10,000 debit (cancelled, refund pending), Airtel ₹299 UPI with open
+  dispute `DSP-2026-001042` (and its audit event).
+- Mix: 458 settled, 32 refunded, 5 refund pending, 4 card authorisations not yet settled, 1 failed UPI.
+- Arjun's account is under 90 days old, for the account-age rule later.
+- `.\scripts\seed.ps1` is idempotent: rows have fixed ids and are upserted; the audit event is inserted only once.
+- Open placeholder: the open dispute's TAT due date (28 Nov) until TAT config arrives.
+- Not yet: the 60 labelled historical cases (agent evals, later sprint).
+- Tests: 10 new (determinism, idempotency, mockup rows, date window, masking, unique 12-digit RRN/UTR).
