@@ -43,3 +43,29 @@
   an unknown member.
 - Test fixtures: one seeded database shared by read-only tests (reused by the API in step 5).
 - Tests: 12 new (shapes, ordering, timestamp order, masking, failures, 404/422, both systems cover all 500 rows).
+
+### Step 5: Transactions API
+- `GET /members/{id}/transactions`: credit card, debit card and UPI merged, newest first. Filter `instrument=`,
+  search `q=` (merchant name, case-insensitive, or amount such as `486`, `₹2,340`, `10,000.00`), cursor
+  pagination (`cursor=`, `limit=` 1–100, default 20). 404 for unknown members, 400/422 for bad input.
+- Every item carries `dispute_eligibility`: `ELIGIBLE`, `REFUNDED` (+ date), `DISPUTE_OPEN` (+ case id),
+  `TOO_OLD`, `NOT_SETTLED`, from the pure function `services/rules/eligibility.py`.
+- Dispute windows live in `services/rules/config/eligibility.yaml`: **placeholders** (cards 120 days, UPI 30)
+  until the PRD values are supplied. Tests read the same file.
+- "Today" comes from `DEMO_TODAY` (6 Nov 2026 for the demo).
+
+### Step 6: Transactions screen
+- Next.js 16 + TypeScript (strict) + Tailwind 4 in `apps/web`, styled with the CLAUDE.md design tokens
+  (Inter / Space Grotesk, navy header, primary blue, ₹ with Indian grouping).
+- `/app/transactions`: header with search, filter chips (All, Credit card, Debit card, UPI), rows with merchant
+  initial, date · instrument, amount and the right-side action; "Show more" paging; bottom nav
+  (Home, Cards, Transactions, Disputes).
+- Dispute → `/app/disputes/new?txn=<id>` (placeholder); Dispute open → `/app/disputes/<case id>` (placeholder).
+- Accessibility: real links and buttons, labelled search, `aria-pressed` chips, ≥ 44 px targets, skip link.
+
+### Step 7: Tests and docs
+- Playwright test (`apps/web/e2e`): loads the list, checks the mockup rows, filters to UPI, taps Dispute and
+  lands on the placeholder. Also saves `docs/screenshots/transactions.png`.
+- `.\scripts\test.ps1` seeds the database, runs pytest, then Playwright. Scripts find Node even in a
+  PowerShell window opened before Node was installed.
+- README updated with what works and a screenshot.

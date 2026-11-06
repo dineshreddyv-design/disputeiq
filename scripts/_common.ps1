@@ -11,7 +11,14 @@ function Assert-Venv {
 }
 
 function Test-Npm {
-    return [bool](Get-Command npm -ErrorAction SilentlyContinue)
+    if (Get-Command npm -ErrorAction SilentlyContinue) { return $true }
+    # Node installed after this window was opened: PATH is stale, so look in the default location.
+    $nodeDir = Join-Path $env:ProgramFiles 'nodejs'
+    if (Test-Path (Join-Path $nodeDir 'npm.cmd')) {
+        $env:Path = "$nodeDir;$env:Path"
+        return $true
+    }
+    return $false
 }
 
 function Test-WebApp {

@@ -43,5 +43,19 @@ tests               pytest suites
 scripts             PowerShell scripts
 ```
 
-## Status
-Sprint 1 in progress: see `docs/CHANGELOG.md`.
+## What works (Sprint 1)
+- **Transactions screen** (`/app/transactions`): Rahul M.'s credit card, debit card and UPI transactions in one
+  list, newest first, with search (merchant or amount), filter chips and "Show more" paging.
+  Each row shows what the member can do: **Dispute** (opens a placeholder form), **Refunded <date>**,
+  **Dispute open** (links to the case), *Pending* (not settled yet) or *Past window* (too old).
+- **API** `GET /members/{id}/transactions?instrument=&q=&cursor=&limit=`, with dispute eligibility decided by
+  `services/rules/eligibility.py` using windows from `services/rules/config/eligibility.yaml`
+  (**placeholder values** until the PRD numbers arrive).
+- **Mock bank systems**: card ledger and core banking (UPI) at http://localhost:8100/docs.
+- **Database**: SQLite with an append-only audit log; 500 synthetic transactions for 3 members.
+
+![Transactions screen](docs/screenshots/transactions.png)
+
+The demo pins "today" to 6 Nov 2026 (`DEMO_TODAY` in `.env`) so the list looks like the mockup.
+
+See `docs/CHANGELOG.md` for details.
