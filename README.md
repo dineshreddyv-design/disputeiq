@@ -8,7 +8,7 @@ See `CLAUDE.md` for the rules of the project and `docs/sprints/` for sprint scop
 
 ## Prerequisites (Windows)
 - Python 3.12 (`py -3.12 --version`)
-- Node.js 22 LTS (`node --version`)
+- Node.js LTS, 22 or newer (`node --version`)
 - Git
 
 ## Run it
