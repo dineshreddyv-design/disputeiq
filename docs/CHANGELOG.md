@@ -32,3 +32,14 @@
 - Open placeholder: the open dispute's TAT due date (28 Nov) until TAT config arrives.
 - Not yet: the 60 labelled historical cases (agent evals, later sprint).
 - Tests: 10 new (determinism, idempotency, mockup rows, date window, masking, unique 12-digit RRN/UTR).
+
+### Step 4: Mock bank systems
+- `GET /card-ledger/transactions?member_id=` (port 8100): credit and debit card transactions as a card system
+  reports them: masked card (last 4), network, merchant, amount in paise, 12-digit RRN, auth code, and
+  authorised / cleared / settled timestamps (IST). Not-yet-settled card payments have no cleared/settled time.
+- `GET /cbs/transactions?member_id=`: UPI debits from core banking: payer and payee UPI IDs, 12-digit UTR,
+  SUCCESS / FAILED / PENDING, failure reason, initiated / completed timestamps.
+- Times are derived from the transaction id, so responses are identical on every call. Newest first; 404 for
+  an unknown member.
+- Test fixtures: one seeded database shared by read-only tests (reused by the API in step 5).
+- Tests: 12 new (shapes, ordering, timestamp order, masking, failures, 404/422, both systems cover all 500 rows).
