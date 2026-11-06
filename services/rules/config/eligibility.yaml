@@ -1,0 +1,7 @@
+# Dispute eligibility windows: how many days after the transaction date a member can still dispute.
+# PLACEHOLDER VALUES: replace with the numbers from docs/PRD.md when it is available.
+# Rule: a transaction is TOO_OLD when (today - txn_date) in days is greater than its window.
+dispute_window_days:
+  CREDIT_CARD: 120   # placeholder
+  DEBIT_CARD: 120    # placeholder
+  UPI: 30            # placeholder
