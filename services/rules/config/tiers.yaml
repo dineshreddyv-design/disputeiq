@@ -1,0 +1,25 @@
+# Tiering thresholds (CLAUDE.md "Tiering"). Amounts in rupees; the loader converts to paise.
+# "In the last N days" means 0 to N-1 days ago: something exactly N days ago no longer counts.
+
+tier0:                              # Instant credit: rules only
+  max_amount_inr: 100
+  max_auto_credits_30d: 2           # including this one
+  max_auto_credits_12m: 6           # including this one
+  max_auto_credit_total_12m_inr: 500  # including this one
+  min_account_age_days: 90
+  same_merchant_cooldown_days: 90   # no second auto-credit at the same merchant within this
+  daily_budget_inr: 200000          # all members together, per calendar day
+
+tier1:                              # Agent resolves, within limits
+  max_amount_inr: 25000
+  min_confidence: 0.90
+
+tier2:                              # Human decides
+  max_amount_inr: 50000             # above this: Tier 3 (maker-checker)
+
+merchant_guard:
+  max_disputes_per_day: 20          # more than this for one merchant in a day pauses auto-credit
+
+repeat_disputer:                    # PLACEHOLDER: replace with the PRD definition when available
+  min_prior_disputes: 3             # this many earlier disputes ...
+  window_days: 90                   # ... in the last 90 days makes a repeat disputer (Tier 3)

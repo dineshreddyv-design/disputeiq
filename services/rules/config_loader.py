@@ -49,3 +49,72 @@ def tat_config() -> TatConfig:
         if any(days < 1 for days in cfg.tat_days[reason].values()):
             raise ValueError(f"tat.yaml: {reason} days must be at least 1")
     return cfg
+
+
+def _paise(inr: int) -> int:
+    return inr * 100
+
+
+class Tier0Config(BaseModel):
+    max_amount_inr: int = Field(gt=0)
+    max_auto_credits_30d: int = Field(ge=1)
+    max_auto_credits_12m: int = Field(ge=1)
+    max_auto_credit_total_12m_inr: int = Field(gt=0)
+    min_account_age_days: int = Field(ge=0)
+    same_merchant_cooldown_days: int = Field(ge=0)
+    daily_budget_inr: int = Field(gt=0)
+
+    @property
+    def max_amount_paise(self) -> int:
+        return _paise(self.max_amount_inr)
+
+    @property
+    def max_auto_credit_total_12m_paise(self) -> int:
+        return _paise(self.max_auto_credit_total_12m_inr)
+
+    @property
+    def daily_budget_paise(self) -> int:
+        return _paise(self.daily_budget_inr)
+
+
+class Tier1Config(BaseModel):
+    max_amount_inr: int = Field(gt=0)
+    min_confidence: float = Field(ge=0, le=1)
+
+    @property
+    def max_amount_paise(self) -> int:
+        return _paise(self.max_amount_inr)
+
+
+class Tier2Config(BaseModel):
+    max_amount_inr: int = Field(gt=0)
+
+    @property
+    def max_amount_paise(self) -> int:
+        return _paise(self.max_amount_inr)
+
+
+class MerchantGuardConfig(BaseModel):
+    max_disputes_per_day: int = Field(ge=1)
+
+
+class RepeatDisputerConfig(BaseModel):
+    min_prior_disputes: int = Field(ge=1)
+    window_days: int = Field(ge=1)
+
+
+class TierConfig(BaseModel):
+    tier0: Tier0Config
+    tier1: Tier1Config
+    tier2: Tier2Config
+    merchant_guard: MerchantGuardConfig
+    repeat_disputer: RepeatDisputerConfig
+
+
+@lru_cache
+def tier_config() -> TierConfig:
+    cfg = TierConfig.model_validate(_read("tiers.yaml"))
+    limits = (cfg.tier0.max_amount_inr, cfg.tier1.max_amount_inr, cfg.tier2.max_amount_inr)
+    if not limits[0] < limits[1] < limits[2]:
+        raise ValueError("tiers.yaml: amount limits must rise from tier0 to tier1 to tier2")
+    return cfg

@@ -21,6 +21,20 @@
 - Card-number masking moved to `services/masking.py` (shared by the API and the agent).
 - Tests: 190 new: state machine (157: every allowed and refused move), TAT config (6), case API (27).
 
+### Step 2: Tiering rules
+- `services/rules/tiering.py` (pure, no I/O): `triage_tier` picks the starting tier (checks Tier 3, then 2,
+  then 0, else 1); `agent_may_resolve` decides if an agent's Tier 1 approval may stand or goes to a human.
+  Every decision returns reason codes for the audit log (e.g. `TIER0_ACCOUNT_TOO_NEW`, `MERCHANT_GUARD_PAUSED`).
+- All thresholds in `services/rules/config/tiers.yaml` (amounts in rupees): Tier 0 limits and velocity, daily
+  budget, Tier 1 amount and confidence, Tier 2 amount, merchant guard. Repeat-disputer rule is a **placeholder**
+  (3 earlier disputes in 90 days).
+- Count and total limits include the current credit ("at most 2 in 30 days" = 1 earlier + this one).
+  "In the last N days" = 0 to N-1 days ago.
+- Agents never decline: a decline recommendation always routes to Tier 2.
+- Tests: 49 new, one at each side of every boundary (₹100/₹100.01, ₹25,000/₹25,000.01, ₹50,000/₹50,000.01,
+  velocity counts and window edges, ₹500 total, account age 89/90, merchant cooldown 89/90, daily budget,
+  merchant guard 20/21, repeat disputer, confidence 0.90/0.8999, signals).
+
 ## Sprint 1 (in progress)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.
