@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
@@ -118,6 +119,7 @@ class Dispute(Base):
         CheckConstraint("disputed_amount_paise > 0", name="ck_dispute_amount_positive"),
         CheckConstraint("credited_amount_paise >= 0", name="ck_dispute_credit_nonneg"),
         CheckConstraint("tier IS NULL OR tier BETWEEN 0 AND 3", name="ck_dispute_tier_range"),
+        UniqueConstraint("idempotency_key", name="uq_disputes_idempotency_key"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -132,6 +134,9 @@ class Dispute(Base):
     tat_due_date: Mapped[date] = mapped_column(Date)
     disputed_amount_paise: Mapped[int] = mapped_column(BigInteger)
     credited_amount_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    customer_description: Mapped[str | None] = mapped_column(Text)  # masked before saving
+    # Client-generated key for "Submit": a retry with the same key returns the same case.
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now

@@ -6,7 +6,6 @@ anything is sent, and the model's reply is checked before anyone uses it.
 """
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent.claude_cli import call_claude_code
+from services.masking import mask_card_numbers
 
 PROMPT_VERSION = "classify_v1"
 PROMPT_PATH = Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md"
@@ -45,14 +45,6 @@ class Classification:
 
 class ClassificationError(ValueError):
     """The model's reply did not meet the contract (unknown category, bad confidence, ...)."""
-
-
-_CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){8,15}(\d{4})\b")
-
-
-def mask_card_numbers(text: str) -> str:
-    """Replace any long digit run (card/account numbers) with its last 4 digits only."""
-    return _CARD_NUMBER.sub(lambda m: f"XXXX{m.group(1)}", text)
 
 
 def build_user_message(transaction: dict[str, Any], customer_reason: str) -> str:

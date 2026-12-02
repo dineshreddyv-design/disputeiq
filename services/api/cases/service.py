@@ -1,0 +1,260 @@
+"""Case logic with no HTTP in it: submit, list, view and withdraw. The router calls these.
+
+Every write goes through here so the same checks and audit events apply wherever a case is created.
+"""
+
+import re
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from services.api.audit import record_event
+from services.api.cases.state_machine import DECIDED_STATES, can_transition, move_case
+from services.api.enums import ActorType, DisputeState, ReasonCode
+from services.api.models import AuditEvent, Dispute, Instrument, Transaction
+from services.masking import mask_card_numbers
+from services.rules.config_loader import EligibilityConfig, TatConfig
+from services.rules.eligibility import Eligibility, TxnFacts, decide_eligibility, is_active_case
+from services.rules.tat import tat_due_date
+
+CASE_PREFIX = "DSP"
+_CASE_NUMBER = re.compile(rf"^{CASE_PREFIX}-(\d{{4}})-(\d{{6}})$")
+
+
+class CaseError(Exception):
+    """A request the rules refuse. `code` is stable and machine-readable for the UI."""
+
+    def __init__(self, code: str, message: str, status: int = 409) -> None:
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+@dataclass(frozen=True)
+class SubmitRequest:
+    member_id: int
+    transaction_id: int
+    reason_code: ReasonCode
+    description: str
+    idempotency_key: str
+    disputed_amount_paise: int | None = None  # None = the full transaction amount
+
+
+@dataclass(frozen=True)
+class SubmitResult:
+    dispute: Dispute
+    created: bool  # False when an earlier submit with the same key is returned
+
+
+def member_actor(member_id: int) -> str:
+    return f"member:{member_id}"
+
+
+# --- submit -------------------------------------------------------------------
+
+
+def submit_dispute(
+    session: Session,
+    req: SubmitRequest,
+    today: date,
+    eligibility: EligibilityConfig,
+    tat: TatConfig,
+) -> SubmitResult:
+    """Create a case in SUBMITTED, or return the existing one for a repeated idempotency key."""
+    earlier = _by_idempotency_key(session, req.idempotency_key)
+    if earlier is not None:
+        return SubmitResult(_same_request_or_refuse(earlier, req), created=False)
+
+    txn = _member_transaction(session, req.member_id, req.transaction_id)
+    _refuse_if_not_eligible(session, txn, today, eligibility)
+    amount = _disputed_amount(req.disputed_amount_paise, txn.amount_paise)
+
+    dispute = Dispute(
+        case_id=_next_case_id(session, today.year),
+        transaction_id=txn.id,
+        member_id=req.member_id,
+        reason_code=req.reason_code,
+        state=DisputeState.SUBMITTED,
+        tat_due_date=tat_due_date(req.reason_code, txn.instrument.type, today, tat),
+        disputed_amount_paise=amount,
+        customer_description=mask_card_numbers(req.description.strip()),
+        idempotency_key=req.idempotency_key,
+    )
+    session.add(dispute)
+    record_event(
+        session,
+        case_id=dispute.case_id,
+        actor_type=ActorType.MEMBER,
+        actor_id=member_actor(req.member_id),
+        action="CASE_SUBMITTED",
+        inputs={
+            "transaction_id": txn.id,
+            "reason_code": req.reason_code.value,
+            "disputed_amount_paise": amount,
+            "description": dispute.customer_description,
+        },
+        outputs={
+            "state": DisputeState.SUBMITTED.value,
+            "tat_due_date": dispute.tat_due_date.isoformat(),
+        },
+        rationale="Member filed a dispute",
+    )
+    try:
+        session.commit()
+    except IntegrityError:
+        # Two submits with the same key raced each other: the other one won, return it.
+        session.rollback()
+        earlier = _by_idempotency_key(session, req.idempotency_key)
+        if earlier is None:
+            raise
+        return SubmitResult(_same_request_or_refuse(earlier, req), created=False)
+    return SubmitResult(dispute, created=True)
+
+
+def _by_idempotency_key(session: Session, key: str) -> Dispute | None:
+    return session.scalar(select(Dispute).where(Dispute.idempotency_key == key))
+
+
+def _same_request_or_refuse(earlier: Dispute, req: SubmitRequest) -> Dispute:
+    if earlier.member_id != req.member_id or earlier.transaction_id != req.transaction_id:
+        raise CaseError("IDEMPOTENCY_KEY_REUSED", "This submit key was used for another dispute.")
+    return earlier
+
+
+def _member_transaction(session: Session, member_id: int, txn_id: int) -> Transaction:
+    txn = session.scalar(
+        select(Transaction)
+        .join(Instrument)
+        .where(Transaction.id == txn_id, Instrument.member_id == member_id)
+        .options(joinedload(Transaction.instrument))
+    )
+    if txn is None:
+        raise CaseError("TRANSACTION_NOT_FOUND", "Transaction not found.", status=404)
+    return txn
+
+
+def _refuse_if_not_eligible(
+    session: Session, txn: Transaction, today: date, config: EligibilityConfig
+) -> None:
+    open_case = next(
+        (d.case_id for d in _disputes_for_txn(session, txn.id) if is_active_case(d.state)), None
+    )
+    facts = TxnFacts(
+        instrument_type=txn.instrument.type,
+        txn_date=txn.txn_date,
+        status=txn.status,
+        refund_status=txn.refund_status,
+        refunded_on=txn.refunded_on,
+        open_case_id=open_case,
+    )
+    result = decide_eligibility(facts, today, config)
+    if result.status is not Eligibility.ELIGIBLE:
+        raise CaseError(f"NOT_ELIGIBLE_{result.status.value}", _NOT_ELIGIBLE[result.status])
+
+
+_NOT_ELIGIBLE = {
+    Eligibility.DISPUTE_OPEN: "This transaction already has an open dispute.",
+    Eligibility.REFUNDED: "This transaction has already been refunded.",
+    Eligibility.TOO_OLD: "This transaction is too old to dispute.",
+    Eligibility.NOT_SETTLED: "This transaction has not settled yet.",
+}
+
+
+def _disputes_for_txn(session: Session, txn_id: int) -> list[Dispute]:
+    return list(session.scalars(select(Dispute).where(Dispute.transaction_id == txn_id)))
+
+
+def _disputed_amount(requested: int | None, txn_amount: int) -> int:
+    if requested is None:
+        return txn_amount
+    if not 0 < requested <= txn_amount:
+        raise CaseError(
+            "INVALID_AMOUNT", "The disputed amount must be more than ₹0 and at most the payment.",
+            status=422,
+        )  # fmt: skip
+    return requested
+
+
+def _next_case_id(session: Session, year: int) -> str:
+    """DSP-<year>-<6 digits>, one more than the highest number used so far this year."""
+    ids = session.scalars(
+        select(Dispute.case_id).where(Dispute.case_id.like(f"{CASE_PREFIX}-{year}-%"))
+    )
+    numbers = [int(m.group(2)) for cid in ids if (m := _CASE_NUMBER.match(cid))]
+    return f"{CASE_PREFIX}-{year}-{max(numbers, default=0) + 1:06d}"
+
+
+# --- read ---------------------------------------------------------------------
+
+
+def list_member_disputes(session: Session, member_id: int) -> list[Dispute]:
+    return list(
+        session.scalars(
+            select(Dispute)
+            .where(Dispute.member_id == member_id)
+            .options(_with_transaction())
+            .order_by(Dispute.created_at.desc(), Dispute.id.desc())
+        ).unique()
+    )
+
+
+def get_member_dispute(session: Session, member_id: int, case_id: str) -> Dispute:
+    dispute = session.scalar(
+        select(Dispute)
+        .where(Dispute.case_id == case_id, Dispute.member_id == member_id)
+        .options(_with_transaction())
+    )
+    if dispute is None:
+        raise CaseError("CASE_NOT_FOUND", "Case not found.", status=404)
+    return dispute
+
+
+def _with_transaction():  # noqa: ANN202 - SQLAlchemy loader option
+    return joinedload(Dispute.transaction).options(
+        joinedload(Transaction.merchant), joinedload(Transaction.instrument)
+    )
+
+
+def state_history(session: Session, case_id: str) -> list[AuditEvent]:
+    """Submit and state-change events, oldest first: the case timeline."""
+    return list(
+        session.scalars(
+            select(AuditEvent)
+            .where(
+                AuditEvent.case_id == case_id,
+                AuditEvent.action.in_(("CASE_SUBMITTED", "STATE_CHANGED")),
+            )
+            .order_by(AuditEvent.created_at, AuditEvent.id)
+        )
+    )
+
+
+def is_open(dispute: Dispute) -> bool:
+    return dispute.state not in DECIDED_STATES
+
+
+def can_withdraw(dispute: Dispute) -> bool:
+    return can_transition(dispute.state, DisputeState.WITHDRAWN)
+
+
+# --- withdraw -----------------------------------------------------------------
+
+
+def withdraw_dispute(session: Session, member_id: int, case_id: str) -> Dispute:
+    dispute = get_member_dispute(session, member_id, case_id)
+    if dispute.state is DisputeState.WITHDRAWN:
+        return dispute  # already withdrawn: a retry is harmless
+    if not can_withdraw(dispute):
+        raise CaseError("CANNOT_WITHDRAW", "This case has been decided and can't be withdrawn.")
+    move_case(
+        session,
+        dispute,
+        DisputeState.WITHDRAWN,
+        actor_type=ActorType.MEMBER,
+        actor_id=member_actor(member_id),
+        rationale="Member withdrew the dispute",
+    )
+    session.commit()
+    return dispute

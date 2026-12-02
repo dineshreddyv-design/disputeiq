@@ -1,5 +1,26 @@
 # Changelog
 
+## Sprint 2 (in progress)
+### Prep: first AI step
+- `services/agent/classify.py`: classifies one dispute (FRAUD, DUPLICATE_CHARGE, GOODS_NOT_RECEIVED,
+  REFUND_NOT_RECEIVED, FAILED_UPI) with confidence and a one-line reason. Calls Claude through `claude -p`
+  with the Claude subscription; any API key in the environment is stripped, so there are no paid API calls.
+- Prompt `services/agent/prompts/classify_v1.md`; live eval of 5 synthetic disputes:
+  `.\.venv\Scripts\python -m services.agent.evals.run_classify` (5/5).
+
+### Step 1: Case API and state machine
+- `services/api/cases/state_machine.py`: the only place that allows or refuses a case state change; each change
+  writes a `STATE_CHANGED` audit event. Decisions only from triage (Tier 0) or `DECISION_PENDING`.
+- Customer endpoints: `POST /members/{id}/disputes`, `GET /members/{id}/disputes`,
+  `GET /members/{id}/disputes/{case_id}`, `POST /members/{id}/disputes/{case_id}/withdraw`.
+- Submit checks the transaction belongs to the member and is eligible (same rule as the transactions list),
+  masks card numbers in the description, sets `tat_due_date` from `services/rules/config/tat.yaml`
+  (FAILED_TXN T+5; other values placeholders) and writes a `CASE_SUBMITTED` audit event.
+- One case per submit: an idempotency key from the app; a retry returns the same case. One open case per transaction.
+- Migration `0002`: `disputes.customer_description`, `disputes.idempotency_key` (unique).
+- Card-number masking moved to `services/masking.py` (shared by the API and the agent).
+- Tests: 190 new: state machine (157: every allowed and refused move), TAT config (6), case API (27).
+
 ## Sprint 1 (in progress)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.

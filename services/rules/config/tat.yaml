@@ -1,0 +1,25 @@
+# TAT (turnaround time): calendar days from the submit date to the case's due date,
+# per reason code and instrument. Every reason code must list every instrument.
+# FAILED_TXN = 5 is from CLAUDE.md (failed card-not-present and UPI merchant payments: T+5).
+# All other values are PLACEHOLDERS: replace with the numbers from docs/PRD.md when available.
+tat_days:
+  FAILED_TXN:
+    CREDIT_CARD: 5
+    DEBIT_CARD: 5
+    UPI: 5
+  CREDIT_NOT_PROCESSED:
+    CREDIT_CARD: 30   # placeholder
+    DEBIT_CARD: 30    # placeholder
+    UPI: 30           # placeholder
+  NOT_RECEIVED:
+    CREDIT_CARD: 30   # placeholder
+    DEBIT_CARD: 30    # placeholder
+    UPI: 30           # placeholder
+  DUPLICATE_OR_WRONG_AMOUNT:
+    CREDIT_CARD: 30   # placeholder
+    DEBIT_CARD: 30    # placeholder
+    UPI: 30           # placeholder
+  RECURRING_AFTER_CANCEL:
+    CREDIT_CARD: 30   # placeholder
+    DEBIT_CARD: 30    # placeholder
+    UPI: 30           # placeholder

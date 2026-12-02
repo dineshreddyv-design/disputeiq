@@ -2,8 +2,10 @@
 
 - `engine` / `session`: a fresh, empty database per test (for tests that write).
 - `seeded_sessionmaker`: one seeded database shared by the whole run (read-only tests).
+- `fresh_seeded_sessionmaker`: a seeded database per test (tests that write).
 """
 
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -75,3 +77,24 @@ def client_for(seeded_sessionmaker: sessionmaker) -> Callable[[FastAPI], TestCli
         return TestClient(app)
 
     return make
+
+
+@pytest.fixture(scope="session")
+def seeded_db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Migrate and seed once; tests that write get a copy of this file."""
+    db_file = tmp_path_factory.mktemp("template") / "seeded.db"
+    eng = _migrated_engine(db_file)
+    with sessionmaker(bind=eng)() as s:
+        load(s)
+    eng.dispose()
+    return db_file
+
+
+@pytest.fixture
+def fresh_seeded_sessionmaker(seeded_db_template: Path, tmp_path: Path) -> Iterator[sessionmaker]:
+    """A seeded database of its own, for tests that write (e.g. filing disputes)."""
+    db_file = tmp_path / "fresh.db"
+    shutil.copyfile(seeded_db_template, db_file)
+    eng = make_engine(f"sqlite:///{db_file.as_posix()}")
+    yield sessionmaker(bind=eng, expire_on_commit=False)
+    eng.dispose()
