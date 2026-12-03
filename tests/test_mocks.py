@@ -115,7 +115,7 @@ def test_the_two_systems_together_cover_every_transaction(client: TestClient) ->
     for member_id in (1, 2, 3):
         for system in ("card-ledger", "cbs"):
             ids += [t["txn_id"] for t in _get(client, system, member_id)["transactions"]]
-    assert len(ids) == len(set(ids)) == 500
+    assert len(ids) == len(set(ids)) == 504  # 500 + 4 demo rows for automatic resolution
 
 
 @pytest.mark.parametrize("system", ["card-ledger", "cbs"])

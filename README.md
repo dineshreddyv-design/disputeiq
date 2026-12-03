@@ -18,7 +18,7 @@ Open PowerShell in this folder:
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # one time only, allows the scripts to run
 .\scripts\setup.ps1     # one time: installs everything
 .\scripts\seed.ps1      # builds the local database with synthetic data
-.\scripts\up.ps1        # starts api, mocks, payments and web in separate windows
+.\scripts\up.ps1        # starts api, mocks, payments, the case worker and web
 .\scripts\down.ps1      # stops them
 .\scripts\test.ps1      # runs all tests
 .\scripts\lint.ps1      # style checks
@@ -66,5 +66,9 @@ The demo pins "today" to 6 Nov 2026 (`DEMO_TODAY` in `.env`) so the list looks l
 - **Payments** (http://localhost:8200/docs): `POST /credits` re-checks the rules and posts to the mock card
   ledger or core banking. One credit per case and type, so retries never pay twice; refused requests
   post nothing. Tier 3 approvals need two different analysts.
+- **Automatic resolution**: a background worker picks up each new dispute. Claude labels it, the rules pick
+  the tier: ₹100-or-less cases that pass every check are credited instantly; Tier 1 cases are approved by
+  the agent only when the bank systems back the member up; everything else goes to the analyst queue.
+  Switch it off in `services/rules/config/automation.yaml`. Demo: file Rahul's ₹99 Zepto payment (failed UPI).
 
 See `docs/CHANGELOG.md` for details.

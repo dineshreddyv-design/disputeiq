@@ -118,3 +118,18 @@ def tier_config() -> TierConfig:
     if not limits[0] < limits[1] < limits[2]:
         raise ValueError("tiers.yaml: amount limits must rise from tier0 to tier1 to tier2")
     return cfg
+
+
+class AutomationConfig(BaseModel):
+    auto_resolution: bool
+    category_agrees_with: dict[str, list[ReasonCode]]
+    worker_poll_seconds: int = Field(ge=1)
+    worker_batch_size: int = Field(ge=1)
+
+    def agrees(self, category: str, reason: ReasonCode) -> bool:
+        return reason in self.category_agrees_with.get(category, [])
+
+
+@lru_cache
+def automation_config() -> AutomationConfig:
+    return AutomationConfig.model_validate(_read("automation.yaml"))

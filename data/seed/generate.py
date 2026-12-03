@@ -63,6 +63,14 @@ RAHUL_FIXED = (
     # Order cancelled by the merchant, refund never arrived.
     _Fixed("amazon", 2, "Amazon.in", 10000, date(2026, 10, 28), refund_status=RefundStatus.PENDING),
     _Fixed("airtel", 3, "Airtel", 299, date(2026, 10, 27)),  # has an open dispute
+    # Demo rows for automatic resolution. Older than the mockup rows, so the list opens the same.
+    # Tier 0: a ₹99 UPI payment that was debited but failed.
+    _Fixed("zepto_failed", 3, "Zepto", 99, date(2026, 10, 25), status=TxnStatus.FAILED),
+    # Tier 1: the same Netflix charge posted twice on one day (evidence of a duplicate).
+    _Fixed("netflix_dup_1", 1, "Netflix", 649, date(2026, 10, 22)),
+    _Fixed("netflix_dup_2", 1, "Netflix", 649, date(2026, 10, 22)),
+    # Tier 2: above the agent's ₹25,000 limit, so an analyst decides.
+    _Fixed("croma", 1, "Croma", 30000, date(2026, 10, 24)),
 )
 
 

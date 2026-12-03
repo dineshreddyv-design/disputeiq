@@ -52,7 +52,7 @@ def _prior_dispute_dates(session: Session, dispute: Dispute) -> tuple[date, ...]
     return tuple(
         session.scalars(
             select(Dispute.submitted_on).where(
-                Dispute.member_id == dispute.member_id, Dispute.id != dispute.id
+                Dispute.member_id == dispute.member_id, Dispute.id < dispute.id  # filed earlier
             )
         )
     )

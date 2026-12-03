@@ -75,7 +75,7 @@ def test_default_page_size_and_cursor(client: TestClient) -> None:
 def test_pagination_walks_every_row_once_in_order(client: TestClient) -> None:
     items = _all(client, limit=7)
     ids = [i["id"] for i in items]
-    assert len(ids) == len(set(ids)) == 220  # Rahul's 6 mockup rows + 214 generated
+    assert len(ids) == len(set(ids)) == 224  # Rahul's 6 mockup + 4 demo rows + 214 generated
     keys = [(i["txn_date"], i["id"]) for i in items]
     assert keys == sorted(keys, reverse=True)
 

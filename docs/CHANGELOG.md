@@ -60,6 +60,35 @@
 - Tests: 89 new: credit rules (52), payments end to end (29) (retries, lost ledger answers, racing duplicates,
   every refusal posts nothing, daily budget, velocity, repeat disputer, maker-checker, HTTP), mock ledgers (8).
 
+### Step 4: Automatic resolution
+- `services/agent/pipeline.py`: after a member files, the case is classified (prompt `classify_v1`), the
+  rules pick the tier, and then:
+  - Tier 0: payments credits instantly -> `APPROVED`.
+  - Tier 1: `INVESTIGATING` -> evidence check -> `DECISION_PENDING` -> if the agent may resolve, payments
+    credits (and re-checks every rule) -> `APPROVED`; otherwise the case waits for a human.
+  - Tier 2 / 3, classifier failure, switch OFF: `DECISION_PENDING` (human queue). Nothing is ever declined.
+- The classifier's label can only send a case *to* a human: FRAUD -> Tier 3 (suspected fraud); a label
+  that disagrees with the member's chosen reason -> Tier 2 (conflicting evidence). The model does not see
+  the member's chosen reason. Rules in `services/rules/routing.py`.
+- `services/agent/evidence.py`: Tier 1 evidence from the mock ledgers only: failed payment, duplicate
+  charge (and the twin not disputed too), refund pending at the merchant. Not-received and
+  recurring-after-cancel need the merchant (later sprint), so they go to a human.
+- `services/rules/config/automation.yaml`: the auto-resolution ON/OFF switch, which classifier category
+  agrees with which reason code, worker timing.
+- `services/agent/worker.py`: background worker (`up.ps1` starts it; `--once` for one round). Picks up new
+  cases and finishes any it left half way; pauses when the Claude plan limit is reached; leaves a case
+  for the next round if payments or the bank systems are unreachable.
+- Seed: 4 demo rows for Rahul (dated before the mockup rows): Zepto ₹99 failed UPI (Tier 0), two identical
+  Netflix ₹649 charges (Tier 1), Croma ₹30,000 (Tier 2). 504 transactions in total.
+- Fix: the repeat-disputer rule now counts only disputes filed *before* the case being checked.
+- Audit events: `CASE_CLASSIFIED` (with prompt version), `CLASSIFICATION_FAILED`, `TIER_DECIDED`,
+  `EVIDENCE_CHECKED`, `AGENT_RECOMMENDED_APPROVE`, `ROUTED_TO_HUMAN`, plus the payments events.
+- Live check (real Claude, scratch database): Rahul's ₹99 Zepto dispute went SUBMITTED -> APPROVED with
+  ₹99 credited, in about 12 seconds.
+- Tests: 21 new pipeline tests with a fake classifier (each tier, duplicate pair, low confidence, no evidence,
+  disagreement, fraud, model failure, usage limit, switch off, ledger/payments/mocks down then the worker
+  finishes, never credits twice, card numbers masked for the model, nothing ever declined).
+
 ## Sprint 1 (in progress)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.
