@@ -217,6 +217,7 @@ def _add_open_dispute(data: SeedData, txn: Transaction) -> None:
             state=DisputeState.INVESTIGATING,
             # Placeholder until TAT rules are configured (later sprint).
             tat_due_date=date(2026, 11, 28),
+            submitted_on=submitted.date(),
             disputed_amount_paise=txn.amount_paise,
             credited_amount_paise=0,
             created_at=submitted,

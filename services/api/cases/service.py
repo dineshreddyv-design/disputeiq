@@ -78,6 +78,7 @@ def submit_dispute(
         reason_code=req.reason_code,
         state=DisputeState.SUBMITTED,
         tat_due_date=tat_due_date(req.reason_code, txn.instrument.type, today, tat),
+        submitted_on=today,
         disputed_amount_paise=amount,
         customer_description=mask_card_numbers(req.description.strip()),
         idempotency_key=req.idempotency_key,

@@ -76,6 +76,7 @@ def test_full_object_graph_round_trips(session: Session) -> None:
         member_id=1,
         reason_code=ReasonCode.NOT_RECEIVED,
         tat_due_date=date(2026, 11, 11),
+        submitted_on=date(2026, 11, 6),
         disputed_amount_paise=234000,
     )
     session.add_all([member, dispute])

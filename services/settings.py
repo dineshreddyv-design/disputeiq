@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(REPO_ROOT / 'data' / 'disputeiq.db').as_posix()}"
     demo_today: date | None = None
     web_origin: str = "http://localhost:3000"
+    mocks_url: str = "http://localhost:8100"  # payments posts credits to the mock ledgers here
+    payments_url: str = "http://localhost:8200"
 
     def today(self) -> date:
         """The app's notion of 'today'. Pinned by DEMO_TODAY for demos and tests."""

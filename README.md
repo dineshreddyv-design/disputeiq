@@ -18,7 +18,7 @@ Open PowerShell in this folder:
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # one time only, allows the scripts to run
 .\scripts\setup.ps1     # one time: installs everything
 .\scripts\seed.ps1      # builds the local database with synthetic data
-.\scripts\up.ps1        # starts api, mocks and web in separate windows
+.\scripts\up.ps1        # starts api, mocks, payments and web in separate windows
 .\scripts\down.ps1      # stops them
 .\scripts\test.ps1      # runs all tests
 .\scripts\lint.ps1      # style checks
@@ -29,13 +29,14 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # one time only, allows th
 | Web app | http://localhost:3000/app/transactions |
 | API docs | http://localhost:8000/docs |
 | Mock bank systems | http://localhost:8100/docs |
+| Payments | http://localhost:8200/docs |
 
 ## Layout
 ```
 apps/web            Next.js customer / reviewer / ops UI
 services/api        FastAPI + SQLAlchemy + Alembic (SQLite locally)
 services/rules      Pure-Python rules, YAML thresholds in services/rules/config
-services/payments   The only writer to the mock ledgers (later sprint)
+services/payments   The only writer to the mock ledgers
 services/agent      Claude tool-use agents (later sprint)
 services/mocks      Mock card-ledger, CBS, UDIR, card network, merchant inbox
 data/seed           Synthetic seed data
@@ -57,5 +58,13 @@ scripts             PowerShell scripts
 ![Transactions screen](docs/screenshots/transactions.png)
 
 The demo pins "today" to 6 Nov 2026 (`DEMO_TODAY` in `.env`) so the list looks like the mockup.
+
+## Sprint 2 so far (back end only; screens come in steps 5-6)
+- **Cases**: file, list, view and withdraw a dispute (`/members/{id}/disputes`), one state machine for every
+  status change, a due date from `tat.yaml`, every step in the audit log.
+- **Tier rules**: `services/rules/tiering.py`, thresholds in `services/rules/config/tiers.yaml`.
+- **Payments** (http://localhost:8200/docs): `POST /credits` re-checks the rules and posts to the mock card
+  ledger or core banking. One credit per case and type, so retries never pay twice; refused requests
+  post nothing. Tier 3 approvals need two different analysts.
 
 See `docs/CHANGELOG.md` for details.

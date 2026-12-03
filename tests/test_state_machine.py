@@ -72,6 +72,7 @@ def _case(seeded_session: Session) -> Dispute:
         reason_code="FAILED_TXN",
         state=S.SUBMITTED,
         tat_due_date=date(2026, 12, 1),
+        submitted_on=date(2026, 11, 26),
         disputed_amount_paise=100,
     )
     seeded_session.add(d)

@@ -22,8 +22,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from services.api.db import Base
 from services.api.enums import (
     ActorType,
+    CreditStatus,
+    CreditType,
     DisputeState,
     InstrumentType,
+    Ledger,
     ReasonCode,
     RefundStatus,
     TxnStatus,
@@ -132,6 +135,9 @@ class Dispute(Base):
         _enum(DisputeState, "dispute_state"), default=DisputeState.SUBMITTED, index=True
     )
     tat_due_date: Mapped[date] = mapped_column(Date)
+    # The business date of submission ("today" when filed; DEMO_TODAY in demos). Daily counts
+    # (merchant guard, repeat disputer) use this, not created_at.
+    submitted_on: Mapped[date] = mapped_column(Date, index=True)
     disputed_amount_paise: Mapped[int] = mapped_column(BigInteger)
     credited_amount_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     customer_description: Mapped[str | None] = mapped_column(Text)  # masked before saving
@@ -159,3 +165,71 @@ class AuditEvent(Base):
     outputs: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     rationale: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Credit(Base):
+    """A credit to a member, written only by services/payments.
+
+    `idempotency_key` is "<case_id>:<credit_type>": the unique constraint means a case can never get
+    the same kind of credit twice, however often a request is retried. Refused requests are not
+    stored here (only in the audit log), so a refusal never blocks a later, valid request.
+    """
+
+    __tablename__ = "credits"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="ck_credit_amount_positive"),
+        UniqueConstraint("idempotency_key", name="uq_credits_idempotency_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64))
+    dispute_id: Mapped[int] = mapped_column(ForeignKey("disputes.id"), index=True)
+    credit_type: Mapped[CreditType] = mapped_column(_enum(CreditType, "credit_type"))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[CreditStatus] = mapped_column(_enum(CreditStatus, "credit_status"))
+    ledger: Mapped[Ledger] = mapped_column(_enum(Ledger, "ledger"))
+    ledger_reference: Mapped[str | None] = mapped_column(String(32))
+    requested_by_type: Mapped[ActorType] = mapped_column(_enum(ActorType, "actor_type"))
+    requested_by: Mapped[str] = mapped_column(String(60))
+    business_date: Mapped[date] = mapped_column(Date, index=True)  # "today" when requested
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    dispute: Mapped[Dispute] = relationship()
+
+
+class AutoCreditBudgetDay(Base):
+    """Tier 0 money credited per business day, all members together (the daily budget).
+
+    Taken with one conditional UPDATE, so two requests at the same moment cannot overspend it.
+    """
+
+    __tablename__ = "auto_credit_budget_days"
+    __table_args__ = (CheckConstraint("used_paise >= 0", name="ck_budget_used_nonneg"),)
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    used_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class LedgerPosting(Base):
+    """MOCK bank ledgers (card-ledger and CBS): credits as the bank system records them.
+
+    Written only by the mock ledger endpoints, which payments calls. The ledger also refuses to
+    post the same idempotency key twice: a second guard behind the credits table.
+    """
+
+    __tablename__ = "mock_ledger_postings"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="ck_posting_amount_positive"),
+        UniqueConstraint("idempotency_key", name="uq_posting_idempotency_key"),
+        UniqueConstraint("reference", name="uq_posting_reference"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ledger: Mapped[Ledger] = mapped_column(_enum(Ledger, "ledger"))
+    idempotency_key: Mapped[str] = mapped_column(String(64))
+    reference: Mapped[str] = mapped_column(String(32))
+    case_id: Mapped[str] = mapped_column(String(24), index=True)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

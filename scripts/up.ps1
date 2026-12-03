@@ -1,4 +1,4 @@
-# Start API (8000), mocks (8100) and web (3000), each in its own window. Stop them with .\scripts\down.ps1
+# Start API (8000), mocks (8100), payments (8200) and web (3000), each in its own window. Stop them with .\scripts\down.ps1
 . "$PSScriptRoot\_common.ps1"
 Assert-Venv
 New-Item -ItemType Directory -Force $RunDir | Out-Null
@@ -14,6 +14,7 @@ function Start-Window([string]$Title, [string]$Dir, [string]$Command) {
 
 Start-Window 'api'   $Root "& '$Py' -m uvicorn services.api.main:app --port 8000 --reload"
 Start-Window 'mocks' $Root "& '$Py' -m uvicorn services.mocks.main:app --port 8100 --reload"
+Start-Window 'payments' $Root "& '$Py' -m uvicorn services.payments.main:app --port 8200 --reload"
 
 if ((Test-Npm) -and (Test-WebApp)) {
     Start-Window 'web' $WebDir 'npm run dev'
@@ -21,4 +22,4 @@ if ((Test-Npm) -and (Test-WebApp)) {
 } else {
     Write-Warning 'Web app not started (Node.js missing or web app not created yet).'
 }
-Write-Host 'API docs: http://localhost:8000/docs   Mocks: http://localhost:8100/docs' -ForegroundColor Green
+Write-Host 'API docs: http://localhost:8000/docs   Mocks: http://localhost:8100/docs   Payments: http://localhost:8200/docs' -ForegroundColor Green

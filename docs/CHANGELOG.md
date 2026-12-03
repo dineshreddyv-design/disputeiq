@@ -35,6 +35,31 @@
   velocity counts and window edges, ₹500 total, account age 89/90, merchant cooldown 89/90, daily budget,
   merchant guard 20/21, repeat disputer, confidence 0.90/0.8999, signals).
 
+### Step 3: Payments service
+- `services/payments`: `request_credit` is the only way money reaches a member; `POST /credits` on port 8200
+  (always 200 with `outcome` POSTED / PENDING / REFUSED). `up.ps1` starts it.
+- Checks are pure functions in `services/rules/credits.py`, thresholds from `tiers.yaml`:
+  - `INSTANT`: rules only, Tier 0 case in `TRIAGED`; every Tier 0 rule re-run on today's numbers.
+  - `DISPUTE_APPROVED` by the agent: Tier 1 case in `DECISION_PENDING`, and `agent_may_resolve` must still
+    say Tier 1 (approve, confidence, evidence, amount, merchant guard, signals).
+  - `DISPUTE_APPROVED` by humans: `DECISION_PENDING`; two different analysts for Tier 3 or above the Tier 2
+    limit (maker-checker), otherwise one.
+  - `TAT_COMPENSATION`: defined, refused until the TAT job is built.
+  - Never more in total than the disputed amount.
+- Idempotency: key `<case_id>:<credit_type>`, unique in `credits` and again in the mock ledger. A lost ledger
+  answer leaves the credit `PENDING`; the retry finishes it without a second posting. Refusals are only
+  audited, so they never block a later valid credit.
+- Daily budget: `auto_credit_budget_days`, taken by one conditional UPDATE, so it can't be overspent.
+- Mock ledgers: `POST /card-ledger/credits` (cards) and `POST /cbs/credits` (UPI); a repeated key returns the
+  original posting (200), a reused key for another credit is 409.
+- `services/api/cases/facts.py`: gathers the tier rules' inputs from the database (shared with triage in step 4).
+- Migration `0003`: `credits`, `auto_credit_budget_days`, `mock_ledger_postings`, `disputes.submitted_on`
+  (the business date a case was filed, used for daily counts; existing cases backfilled).
+- Audit events: `CREDIT_REQUESTED`, `CREDIT_POSTED`, `CREDIT_REFUSED`, `CREDIT_POST_FAILED`,
+  `CREDIT_REQUEST_REPEATED`.
+- Tests: 89 new: credit rules (52), payments end to end (29) (retries, lost ledger answers, racing duplicates,
+  every refusal posts nothing, daily budget, velocity, repeat disputer, maker-checker, HTTP), mock ledgers (8).
+
 ## Sprint 1 (in progress)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.
