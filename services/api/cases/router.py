@@ -30,6 +30,7 @@ from services.rules.config_loader import (
     EligibilityConfig,
     TatConfig,
     dispute_form_config,
+    review_config,
     tat_config,
 )
 
@@ -95,6 +96,12 @@ class AttachmentOut(BaseModel):
     size_bytes: int
 
 
+class InfoRequestOut(BaseModel):
+    title: str
+    message: str
+    requested_at: datetime
+
+
 class CaseSummaryOut(BaseModel):
     case_id: str
     state: DisputeState
@@ -114,6 +121,8 @@ class CaseDetailOut(CaseSummaryOut):
     timeline: list[TimelineEntryOut]
     credits: list[CreditOut]
     attachments: list[AttachmentOut]
+    info_request: InfoRequestOut | None  # the bank's question, while waiting for the member
+    decline_reason: str | None  # in the member's words, when declined
 
 
 class AttachmentRulesOut(BaseModel):
@@ -182,6 +191,25 @@ def _timeline(events: list[AuditEvent]) -> list[TimelineEntryOut]:
     return entries
 
 
+def _info_request(session: Session, d: Dispute) -> InfoRequestOut | None:
+    if d.state is not DisputeState.AWAITING_CUSTOMER:
+        return None
+    ev = service.latest_event(session, d.case_id, "INFO_REQUESTED")
+    if ev is None:
+        return None
+    return InfoRequestOut(
+        title=ev.outputs["title"], message=ev.outputs["message"], requested_at=_utc(ev.created_at)
+    )
+
+
+def _decline_reason(session: Session, d: Dispute) -> str | None:
+    if d.state is not DisputeState.DECLINED:
+        return None
+    ev = service.latest_event(session, d.case_id, "CASE_DECIDED")
+    reason = review_config().decline_reasons.get((ev.outputs if ev else {}).get("decline_reason"))
+    return reason.customer if reason else None
+
+
 def _detail(session: Session, d: Dispute) -> CaseDetailOut:
     return CaseDetailOut(
         **_summary(d),
@@ -194,6 +222,8 @@ def _detail(session: Session, d: Dispute) -> CaseDetailOut:
             AttachmentOut(filename=a.filename, content_type=a.content_type, size_bytes=a.size_bytes)
             for a in d.attachments
         ],
+        info_request=_info_request(session, d),
+        decline_reason=_decline_reason(session, d),
     )
 
 
@@ -292,3 +322,31 @@ def withdraw(
         return _detail(session, service.withdraw_dispute(session, member_id, case_id))
     except CaseError as exc:
         return _error(exc)
+
+
+class ReplyIn(BaseModel):
+    message: str = Field(max_length=DESCRIPTION_HARD_MAX)
+    attachments: list[AttachmentIn] = Field(default_factory=list)
+
+
+@router.post(
+    "/members/{member_id}/disputes/{case_id}/reply",
+    response_model=CaseDetailOut,
+    responses={**_ERRORS, 422: {"model": ErrorOut}},
+)
+def reply(
+    member_id: int,
+    case_id: str,
+    body: ReplyIn,
+    session: Annotated[Session, Depends(get_session)],
+    form: Annotated[DisputeFormConfig, Depends(get_dispute_form_config)],
+) -> CaseDetailOut | JSONResponse:
+    """Answer the bank's request for information (only while the case is waiting for it)."""
+    files = tuple(UploadedFile(a.filename, a.data_base64) for a in body.attachments)
+    try:
+        dispute = service.reply_to_info_request(
+            session, member_id, case_id, body.message, files, form
+        )
+    except CaseError as exc:
+        return _error(exc)
+    return _detail(session, dispute)

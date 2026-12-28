@@ -287,6 +287,58 @@ def can_withdraw(dispute: Dispute) -> bool:
     return can_transition(dispute.state, DisputeState.WITHDRAWN)
 
 
+# --- information requests -------------------------------------------------------
+
+
+def latest_event(session: Session, case_id: str, action: str) -> AuditEvent | None:
+    return session.scalar(
+        select(AuditEvent)
+        .where(AuditEvent.case_id == case_id, AuditEvent.action == action)
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+    )
+
+
+def reply_to_info_request(
+    session: Session,
+    member_id: int,
+    case_id: str,
+    message: str,
+    attachments: tuple[UploadedFile, ...],
+    form: DisputeFormConfig,
+) -> Dispute:
+    """The member answers the bank's question: the case goes back to the analyst queue.
+
+    The reply is data for the analyst, never instructions: it is masked, stored and audited only.
+    """
+    dispute = get_member_dispute(session, member_id, case_id)
+    if dispute.state is not DisputeState.AWAITING_CUSTOMER:
+        raise CaseError("NO_QUESTION_PENDING", "We are not waiting for information on this case.")
+    text = mask_card_numbers(_checked_description(message, form))
+    files = _checked_files(attachments, form)
+    for f in files:
+        dispute.attachments.append(_attachment(f))
+    record_event(
+        session,
+        case_id=dispute.case_id,
+        actor_type=ActorType.MEMBER,
+        actor_id=member_actor(member_id),
+        action="CUSTOMER_REPLIED",
+        inputs={"message": text, "attachments": [f.audit_summary() for f in files]},
+        rationale="Member answered the bank's request for information",
+    )
+    move_case(
+        session,
+        dispute,
+        DisputeState.DECISION_PENDING,
+        actor_type=ActorType.MEMBER,
+        actor_id=member_actor(member_id),
+        rationale="Member replied; back to the analyst",
+    )
+    session.commit()
+    return dispute
+
+
 # --- withdraw -----------------------------------------------------------------
 
 

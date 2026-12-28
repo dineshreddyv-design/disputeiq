@@ -1,0 +1,52 @@
+# Bank workbench (Sprint 2 step 6): demo staff, decline reasons and customer info-request templates.
+# Every name here is synthetic. Demo sign-in only: there is no real login in the MVP.
+
+staff:
+  - id: "analyst:a.rao"
+    name: Asha Rao
+    role: ANALYST
+  - id: "analyst:v.iyer"
+    name: Vikram Iyer
+    role: ANALYST
+  - id: "ops:k.menon"
+    name: Kavya Menon
+    role: OPS
+
+# How many times a case may go back to the customer for more information (CLAUDE.md agent limits).
+max_info_requests_per_case: 2
+
+# Why an analyst declines. `analyst` is the label on the workbench; `customer` is what the member sees.
+decline_reasons:
+  MERCHANT_PROOF_OF_DELIVERY:
+    analyst: Merchant showed proof of delivery
+    customer: The merchant showed us proof that your order was delivered.
+  REFUND_ALREADY_RECEIVED:
+    analyst: Refund already received
+    customer: Our records show the merchant's refund has already reached your account.
+  PAYMENT_SUCCEEDED:
+    analyst: Payment succeeded and the merchant was paid
+    customer: Our records show the payment went through and the merchant received it.
+  NO_DUPLICATE_FOUND:
+    analyst: No duplicate or overcharge found
+    customer: We found only one charge, for the amount you agreed to pay.
+  CANCELLED_AFTER_CHARGE:
+    analyst: Cancelled after the charge was made
+    customer: The subscription was cancelled after this charge was made.
+  INFORMATION_NOT_PROVIDED:
+    analyst: Customer did not provide the information requested
+    customer: We didn't receive the information we needed to support your dispute.
+
+# Messages an analyst can send to the member. Templates only: no free text goes to the customer.
+info_request_templates:
+  PROOF_OF_CANCELLATION:
+    title: Proof of cancellation
+    message: Please send a screenshot or email showing when you cancelled the order or subscription.
+  ORDER_DETAILS:
+    title: Order details
+    message: Please send your order confirmation or invoice, showing what you bought and the amount.
+  MERCHANT_CORRESPONDENCE:
+    title: Messages with the merchant
+    message: Please send any messages or emails you exchanged with the merchant about this payment.
+  DELIVERY_DETAILS:
+    title: Delivery details
+    message: Please tell us the delivery date you were promised and send any tracking details you have.

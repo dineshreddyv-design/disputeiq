@@ -27,3 +27,6 @@ apps/web/next-env.d.ts
 Thumbs.db
 .vscode/
 .idea/
+
+# Browser-test copy of the rules config (tests/e2e_server.py)
+data/e2e-config/

@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { StatusChip } from "@/components/StatusChip";
+
+import { ReplyBox } from "./ReplyBox";
 import { ApiError, type CaseDetail, fetchCase, withdrawCase } from "@/lib/api";
 import { instrumentName, REASONS, refreshEveryMs, STATE_TEXT } from "@/lib/disputes";
 import { formatDateTime, formatLongDate, formatPaise, formatShortDate } from "@/lib/format";
@@ -181,6 +183,8 @@ export function CaseTracker() {
         </dl>
       </section>
 
+      <ReplyBox c={c} onReplied={(next) => setState({ kind: "ready", c: next })} />
+
       <Outcome c={c} />
 
       <section
@@ -313,7 +317,7 @@ function Outcome({ c }: { c: CaseDetail }) {
       >
         <p className="font-semibold">We couldn&apos;t approve this dispute</p>
         <p className="mt-1 text-sm text-ink">
-          A specialist reviewed your case. Contact us if you&apos;d like to know more.
+          {c.decline_reason ?? "A specialist reviewed your case."}
         </p>
       </section>
     );

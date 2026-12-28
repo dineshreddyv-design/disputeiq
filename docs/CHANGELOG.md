@@ -116,6 +116,48 @@
   a receipt and a refused file, track it, see it in My disputes and from the transactions list, withdraw it;
   an already-disputed payment links to its case.
 
+### Step 6: Bank workbench
+- **Demo sign-in** (`/`): Customer, Analyst, Second analyst or Ops. Staff come from
+  `services/rules/config/review.yaml`; the app sends the chosen person in `X-Demo-Staff` and the API checks
+  it (401 unknown, 403 wrong role). No real login in the MVP.
+- **Case queue** (`/review`, `GET /review/cases`): views and filters (state, open only, tier, reason,
+  instrument, past due / due in 2 days), earliest due date first, "awaiting 2nd analyst" marker.
+- **Analyst case view** (`/review/[caseId]`, `GET /review/cases/{id}`): transaction (RRN/UTR, status,
+  refund), member (account age, disputes in 90 days, fraud flag), description and attachments, classifier
+  label/confidence/prompt version, bank-records check, rule decisions with plain-word reasons, full audit
+  trail, credits, and what this analyst may do now (and why not).
+- **Decisions** (`services/api/review/service.py`): `POST .../decide` (approve or decline with a reason),
+  `.../confirm` and `.../send-back` (maker-checker), `.../request-info` (templates only, max 2 per case).
+  - Only cases in `DECISION_PENDING` with no automatic credit in flight can be decided.
+  - Approve calls payments over HTTP (`services/payments/client.py`, now shared with the pipeline); the
+    case becomes `APPROVED` only after payments posts. Refused: case unchanged (409). Ledger not
+    confirmed: approve again to finish, never paid twice. Payments down: 503, nothing changes.
+  - Maker-checker for Tier 3 or above the Tier 2 limit, approve and decline alike: the first analyst's
+    decision is stored as a proposal (migration `0005`, `decision_proposals`); a different analyst confirms
+    or sends it back. Payments itself still refuses a lone Tier 3 approval.
+  - Analyst notes are masked. Audit events: `APPROVAL_PROPOSED`, `DECLINE_PROPOSED`,
+    `PROPOSAL_SENT_BACK`, `CASE_DECIDED` (with every approver), `INFO_REQUESTED`, `ATTACHMENT_VIEWED`.
+- **Attachments for staff**: `GET /review/cases/{id}/attachments/{n}` downloads the file (never inline,
+  `nosniff`) and audits who looked.
+- **Customer side**: Track case shows the bank's question with a reply box (text and files,
+  `POST /members/{id}/disputes/{case}/reply` -> back to `DECISION_PENDING`, `CUSTOMER_REPLIED` audited and
+  masked; the reply is data only) and, when declined, the reason in plain words.
+- **Ops dashboard** (`/ops`, `GET /ops/summary`): open, past due, due in 2 days, needing a decision,
+  awaiting 2nd analyst, awaiting customer; instant-credit budget used today (meter); merchants paused by the
+  merchant guard; open cases by tier and all cases by status (labelled single-hue bars); auto-resolution
+  switch (read-only). Refreshes every 15 s.
+- API errors from `CaseError` now return `{code, message}` everywhere (one exception handler).
+- Browser tests: the test server now also runs payments (8201), the mock bank systems (8101) and the worker
+  with a scripted classifier, on the throwaway database. A test-only copy of the rules raises the
+  repeat-disputer limit, because every test files as the same member (`RULES_CONFIG_DIR`, tests only).
+  The workbench is tested at laptop size.
+- Tests: 29 new pytest (sign-in and roles, queue filters and order, case view, approve, approve twice,
+  decline reasons, refused / pending / unreachable payments, maker-checker approve and decline, send back,
+  one proposal at a time, payments refusing a lone Tier 3 approval, info requests and limits, customer
+  reply with an injection attempt, automatic credit in flight, attachment download, ops summary and
+  merchant guard). Playwright: ₹99 auto-credit; ₹30,000 case approved by an analyst and seen by the
+  customer; Tier 3 maker-checker; ask the customer, reply, decline with reason; ops dashboard and sign-in.
+
 ## Sprint 1 (in progress)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.

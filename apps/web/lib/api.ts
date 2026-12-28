@@ -110,6 +110,10 @@ export interface CaseDetail extends CaseSummary {
     posted_at: string | null;
   }[];
   attachments: { filename: string; content_type: string; size_bytes: number }[];
+  /** The bank's question, while the case waits for the member. */
+  info_request: { title: string; message: string; requested_at: string } | null;
+  /** Why it was declined, in the member's words. */
+  decline_reason: string | null;
 }
 
 export interface DisputeFormRules {
@@ -185,4 +189,14 @@ export const withdrawCase = (caseId: string) =>
     `${member()}/disputes/${encodeURIComponent(caseId)}/withdraw`,
     { method: "POST" },
     "withdraw the dispute",
+  );
+
+export const replyToCase = (
+  caseId: string,
+  body: { message: string; attachments: { filename: string; data_base64: string }[] },
+) =>
+  request<CaseDetail>(
+    `${member()}/disputes/${encodeURIComponent(caseId)}/reply`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    "send your reply",
   );

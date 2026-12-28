@@ -177,6 +177,28 @@ class Attachment(Base):
     dispute: Mapped[Dispute] = relationship(back_populates="attachments")
 
 
+class DecisionProposal(Base):
+    """Maker-checker: a decision one analyst proposed, waiting for a second, different analyst.
+
+    At most one per case. Removed when the decision is carried out or sent back; the audit log
+    keeps the full history (APPROVAL_PROPOSED / DECLINE_PROPOSED / PROPOSAL_SENT_BACK).
+    """
+
+    __tablename__ = "decision_proposals"
+    __table_args__ = (
+        UniqueConstraint("dispute_id", name="uq_proposal_dispute"),
+        CheckConstraint("decision IN ('APPROVE', 'DECLINE')", name="ck_proposal_decision"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dispute_id: Mapped[int] = mapped_column(ForeignKey("disputes.id"))
+    decision: Mapped[str] = mapped_column(String(10))
+    decline_reason: Mapped[str | None] = mapped_column(String(40))
+    note: Mapped[str | None] = mapped_column(Text)  # masked before saving
+    proposed_by: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class AuditEvent(Base):
     """Append-only. Database triggers block UPDATE/DELETE; see also services/api/audit.py."""
 

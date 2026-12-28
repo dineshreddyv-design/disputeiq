@@ -21,7 +21,7 @@ credits are idempotent, so finishing twice never pays twice.
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
 from sqlalchemy import select
@@ -35,6 +35,7 @@ from services.api.cases.facts import triage_facts
 from services.api.cases.state_machine import move_case
 from services.api.enums import ActorType, CreditType, DisputeState
 from services.api.models import AuditEvent, Credit, Dispute, Transaction
+from services.payments.client import HttpPaymentsClient, PaymentsClient  # noqa: F401 (re-export)
 from services.rules.config_loader import AutomationConfig, TierConfig
 from services.rules.routing import classifier_signals
 from services.rules.tiering import (
@@ -54,20 +55,6 @@ RESOLVER = "agent:resolver_v1"
 _PIPELINE_ACTORS = (ActorType.RULES, ActorType.AGENT)
 
 Classifier = Callable[[dict[str, Any], str], Classification]
-
-
-class PaymentsClient(Protocol):
-    def request_credit(self, body: dict[str, Any]) -> dict[str, Any]: ...
-
-
-class HttpPaymentsClient:
-    def __init__(self, http: httpx.Client) -> None:
-        self._http = http
-
-    def request_credit(self, body: dict[str, Any]) -> dict[str, Any]:
-        resp = self._http.post("/credits", json=body)
-        resp.raise_for_status()
-        return dict(resp.json())
 
 
 @dataclass(frozen=True)

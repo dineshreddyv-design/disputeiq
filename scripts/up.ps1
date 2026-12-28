@@ -19,7 +19,7 @@ Start-Window 'worker' $Root "& '$Py' -m services.agent.worker"
 
 if ((Test-Npm) -and (Test-WebApp)) {
     Start-Window 'web' $WebDir 'npm run dev'
-    Write-Host 'Open http://localhost:3000/app/transactions' -ForegroundColor Green
+    Write-Host 'Open http://localhost:3000 and pick who you are (customer, analyst, second analyst or ops)' -ForegroundColor Green
 } else {
     Write-Warning 'Web app not started (Node.js missing or web app not created yet).'
 }

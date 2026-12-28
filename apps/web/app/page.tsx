@@ -1,5 +1,9 @@
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
+
+import { SignIn } from "@/components/workbench/SignIn";
+
+export const metadata: Metadata = { title: "Sign in · DisputeIQ" };
 
 export default function Home() {
-  redirect("/app/transactions");
+  return <SignIn />;
 }

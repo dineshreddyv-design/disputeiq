@@ -15,6 +15,7 @@ import {
   type Transaction,
 } from "@/lib/api";
 import { instrumentName, REASONS } from "@/lib/disputes";
+import { acceptAttr, allowedTypesText, checkFile, toBase64 } from "@/lib/files";
 import {
   formatBytes,
   formatPaise,
@@ -29,17 +30,6 @@ const STEP_TITLE: Record<Step, string> = {
   reason: "What went wrong?",
   details: "Tell us what happened",
   review: "Check and submit",
-};
-
-const TYPE_LABEL: Record<string, string> = {
-  "application/pdf": "PDF",
-  "image/png": "PNG",
-  "image/jpeg": "JPEG",
-};
-const TYPE_EXTENSIONS: Record<string, string[]> = {
-  "application/pdf": [".pdf"],
-  "image/png": [".png"],
-  "image/jpeg": [".jpg", ".jpeg"],
 };
 
 type Loaded =
@@ -58,30 +48,6 @@ const primaryButton =
   "inline-flex min-h-11 flex-1 items-center justify-center rounded-[var(--radius-button)] bg-primary px-4 font-semibold text-white hover:bg-primary/90 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 const secondaryButton =
   "inline-flex min-h-11 items-center justify-center rounded-[var(--radius-button)] border border-line bg-card px-4 font-semibold text-ink hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
-
-function checkFile(file: File, rules: DisputeFormRules["attachments"]): string | null {
-  const name = file.name.toLowerCase();
-  const typeOk = rules.allowed_types.some(
-    (t) => file.type === t || (TYPE_EXTENSIONS[t] ?? []).some((ext) => name.endsWith(ext)),
-  );
-  if (!typeOk) {
-    return `Use a ${rules.allowed_types.map((t) => TYPE_LABEL[t] ?? t).join(", ")} file`;
-  }
-  if (file.size === 0) return "This file is empty";
-  if (file.size > rules.max_bytes_per_file) {
-    return `Larger than ${formatBytes(rules.max_bytes_per_file)}`;
-  }
-  return null;
-}
-
-function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-    reader.readAsDataURL(file);
-  });
-}
 
 export function NewDisputeForm() {
   const router = useRouter();
@@ -375,7 +341,7 @@ export function NewDisputeForm() {
               </p>
               <p className="text-sm text-muted" id="files-hint">
                 Receipts, screenshots or emails. Up to {rules.attachments.max_files} files,{" "}
-                {rules.attachments.allowed_types.map((t) => TYPE_LABEL[t] ?? t).join(", ")}, max{" "}
+                {allowedTypesText(rules.attachments)}, max{" "}
                 {formatBytes(rules.attachments.max_bytes_per_file)} each.
               </p>
               {files.length > 0 && (
@@ -412,9 +378,7 @@ export function NewDisputeForm() {
                     type="file"
                     className="sr-only"
                     aria-describedby="files-hint"
-                    accept={rules.attachments.allowed_types
-                      .flatMap((t) => [t, ...(TYPE_EXTENSIONS[t] ?? [])])
-                      .join(",")}
+                    accept={acceptAttr(rules.attachments)}
                     multiple
                     onChange={(e) => {
                       addFiles(e.target.files);

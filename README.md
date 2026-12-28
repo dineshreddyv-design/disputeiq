@@ -26,7 +26,10 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # one time only, allows th
 
 | Service | URL |
 |---|---|
-| Web app | http://localhost:3000/app/transactions |
+| Web app (demo sign-in) | http://localhost:3000 |
+| Customer app | http://localhost:3000/app/transactions |
+| Analyst workbench | http://localhost:3000/review |
+| Ops dashboard | http://localhost:3000/ops |
 | API docs | http://localhost:8000/docs |
 | Mock bank systems | http://localhost:8100/docs |
 | Payments | http://localhost:8200/docs |
@@ -73,8 +76,32 @@ The demo pins "today" to 6 Nov 2026 (`DEMO_TODAY` in `.env`) so the list looks l
 | ![File a dispute](docs/screenshots/file-dispute-review.png) | ![Track case](docs/screenshots/track-case.png) | ![My disputes](docs/screenshots/my-disputes.png) |
 
 Form limits (description length, file count, size and types) live in `services/rules/config/disputes.yaml`.
-The browser tests use their own throwaway database (`data/e2e.db`), so `.\scripts\test.ps1` never adds
-test cases to the demo data.
+The browser tests use their own throwaway database (`data/e2e.db`) with their own API, payments, mock
+bank systems and worker (a scripted stand-in replaces Claude, so tests make no model calls). Running
+`.\scripts\test.ps1` never adds test cases to the demo data.
+
+### Bank workbench
+Open http://localhost:3000 and pick a person (demo sign-in only: Customer, Analyst, Second analyst, Ops).
+- **Case queue** (`/review`): Needs decision / Awaiting customer / All open / All, filters for tier, reason,
+  instrument and due date; earliest due date first, so past-due cases lead.
+- **Analyst case view** (`/review/<case id>`): transaction facts, member history, what the member wrote and
+  their files (download, audited), the classifier's label and confidence, the rule decisions, and the full
+  audit trail. Actions: **approve** (payments credits, after re-checking the rules), **decline** with a
+  reason the customer sees, **ask the customer** (templates only, at most 2 times). Tier 3 cases and
+  amounts above ₹50,000 need **two analysts**: one proposes, a different one confirms or sends it back.
+- **Ops dashboard** (`/ops`): open, past-due and due-soon cases, the human queue, today's instant-credit
+  budget, merchants paused by the merchant guard, cases by tier and status, the auto-resolution switch.
+- The customer sees the bank's question on Track case and can reply (with files); a declined case shows why.
+
+| Case queue | Analyst case view |
+|---|---|
+| ![Case queue](docs/screenshots/review-queue.png) | ![Analyst case view](docs/screenshots/analyst-case.png) |
+
+| Ops dashboard | Customer asked for information |
+|---|---|
+| ![Ops dashboard](docs/screenshots/ops-dashboard.png) | ![Information request](docs/screenshots/info-request.png) |
+
+Staff names, decline reasons and message templates live in `services/rules/config/review.yaml`.
 
 ### Back end
 - **Cases**: file, list, view and withdraw a dispute (`/members/{id}/disputes`), one state machine for every

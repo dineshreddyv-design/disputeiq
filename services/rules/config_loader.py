@@ -1,5 +1,7 @@
 """Load rules config from services/rules/config/*.yaml. Rule functions take config as input."""
 
+import os
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
@@ -8,7 +10,9 @@ from pydantic import BaseModel, Field
 
 from services.api.enums import InstrumentType, ReasonCode
 
-CONFIG_DIR = Path(__file__).resolve().parent / "config"
+# The real rules live here. RULES_CONFIG_DIR may point elsewhere for the browser tests only
+# (tests/e2e_server.py), never in a demo or production run.
+CONFIG_DIR = Path(os.environ.get("RULES_CONFIG_DIR") or Path(__file__).resolve().parent / "config")
 
 
 class EligibilityConfig(BaseModel):
@@ -160,3 +164,43 @@ def dispute_form_config() -> DisputeFormConfig:
 
 # File types the server can recognise from their first bytes (services/api/cases/attachments.py).
 KNOWN_FILE_TYPES = {"application/pdf", "image/png", "image/jpeg"}
+
+
+class StaffRole(StrEnum):
+    ANALYST = "ANALYST"
+    OPS = "OPS"
+
+
+class StaffMember(BaseModel):
+    id: str = Field(pattern=r"^(analyst|ops):[a-z.]+$")
+    name: str
+    role: StaffRole
+
+
+class DeclineReason(BaseModel):
+    analyst: str
+    customer: str
+
+
+class InfoTemplate(BaseModel):
+    title: str
+    message: str
+
+
+class ReviewConfig(BaseModel):
+    staff: list[StaffMember] = Field(min_length=1)
+    max_info_requests_per_case: int = Field(ge=0)
+    decline_reasons: dict[str, DeclineReason] = Field(min_length=1)
+    info_request_templates: dict[str, InfoTemplate] = Field(min_length=1)
+
+    def staff_by_id(self, staff_id: str) -> StaffMember | None:
+        return next((s for s in self.staff if s.id == staff_id), None)
+
+
+@lru_cache
+def review_config() -> ReviewConfig:
+    cfg = ReviewConfig.model_validate(_read("review.yaml"))
+    ids = [s.id for s in cfg.staff]
+    if len(ids) != len(set(ids)):
+        raise ValueError("review.yaml: staff ids must be unique")
+    return cfg
