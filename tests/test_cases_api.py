@@ -9,9 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from services.api.cases.state_machine import move_case
 from services.api.db import get_session
+from services.api.enums import ActorType, CreditStatus, DisputeState
 from services.api.main import app
-from services.api.models import AuditEvent, Dispute, Merchant, Transaction
+from services.api.models import AuditEvent, Credit, Dispute, Merchant, Transaction
 from services.api.transactions import get_today
 
 TODAY = date(2026, 11, 6)
@@ -448,3 +450,68 @@ def test_case_shows_its_credits(client: TestClient, db: sessionmaker) -> None:
             "posted_at": "2026-11-06T10:00:00Z",
         }
     ]
+
+
+# --- review fixes: races and money ---------------------------------------------------
+
+
+def test_database_refuses_two_active_disputes_on_one_payment(
+    client: TestClient, db: sessionmaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two tabs file at once and both pass the 'already disputed?' check: the database's
+    one-active-dispute rule refuses the second, with the normal message."""
+    from services.api.cases import service as case_service
+
+    txn = txn_id(db, "Swiggy")
+    assert file(client, txn).status_code == 201
+    monkeypatch.setattr(case_service, "_refuse_if_not_eligible", lambda *a: None)  # raced past
+    res = file(client, txn)
+    assert (res.status_code, res.json()["code"]) == (409, "NOT_ELIGIBLE_DISPUTE_OPEN")
+    with db() as s:
+        assert len(s.scalars(select(Dispute).where(Dispute.transaction_id == txn)).all()) == 1
+
+
+def test_finished_cases_free_the_payment_for_a_new_dispute(db: sessionmaker) -> None:
+    with db() as s:
+        d = s.scalar(select(Dispute).where(Dispute.case_id == SEEDED_CASE))
+        assert d.active_transaction_id == d.transaction_id
+        move_case(s, d, DisputeState.WITHDRAWN, actor_type=ActorType.MEMBER, actor_id="member:1")
+        s.commit()
+        assert d.active_transaction_id is None
+
+
+def test_two_cases_taking_the_same_number_both_get_filed(
+    client: TestClient, db: sessionmaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two members submit together and compute the same next case number: the loser retries
+    with the next number instead of failing with a 500."""
+    from services.api.cases import service as case_service
+
+    first = file(client, txn_id(db, "Swiggy")).json()["case_id"]
+    real_next = case_service._next_case_id
+    calls: list[str] = []
+
+    def same_number_once(session: Session, year: int) -> str:
+        calls.append("x")
+        return first if len(calls) == 1 else real_next(session, year)
+
+    monkeypatch.setattr(case_service, "_next_case_id", same_number_once)
+    res = file(client, txn_id(db, "Zomato"))
+    assert res.status_code == 201, res.text
+    assert res.json()["case_id"] != first and len(calls) == 2
+
+
+def test_cannot_withdraw_once_money_is_moving(client: TestClient, db: sessionmaker) -> None:
+    """A credit has started on the case: withdrawing (then filing again) could pay twice."""
+    case_id = file(client, txn_id(db, "Swiggy")).json()["case_id"]
+    with db() as s:
+        d = s.scalar(select(Dispute).where(Dispute.case_id == case_id))
+        move_case(s, d, DisputeState.TRIAGED, actor_type=ActorType.RULES, actor_id="rules")
+        s.add(Credit(idempotency_key=f"{case_id}:INSTANT", dispute_id=d.id, credit_type="INSTANT",
+                     amount_paise=100, status=CreditStatus.PENDING, ledger="CBS",
+                     requested_by_type=ActorType.RULES, requested_by="rules",
+                     business_date=TODAY))  # fmt: skip
+        s.commit()
+    assert client.get(f"/members/{RAHUL}/disputes/{case_id}").json()["can_withdraw"] is False
+    res = client.post(f"/members/{RAHUL}/disputes/{case_id}/withdraw")
+    assert (res.status_code, res.json()["code"]) == (409, "CREDIT_IN_PROGRESS")

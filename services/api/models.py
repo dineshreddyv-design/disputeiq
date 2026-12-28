@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
@@ -124,6 +125,7 @@ class Dispute(Base):
         CheckConstraint("credited_amount_paise >= 0", name="ck_dispute_credit_nonneg"),
         CheckConstraint("tier IS NULL OR tier BETWEEN 0 AND 3", name="ck_dispute_tier_range"),
         UniqueConstraint("idempotency_key", name="uq_disputes_idempotency_key"),
+        UniqueConstraint("active_transaction_id", name="uq_disputes_one_active_per_txn"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -144,6 +146,10 @@ class Dispute(Base):
     customer_description: Mapped[str | None] = mapped_column(Text)  # masked before saving
     # Client-generated key for "Submit": a retry with the same key returns the same case.
     idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    # The transaction id while this case is active, NULL once it is finished (closed or withdrawn).
+    # Unique, so the database itself refuses a second active dispute on one payment, even when two
+    # submits race. Kept in step with `state` automatically (see _sync_active_transaction).
+    active_transaction_id: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now
@@ -281,3 +287,12 @@ class LedgerPosting(Base):
     transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"))
     amount_paise: Mapped[int] = mapped_column(BigInteger)
     posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+@event.listens_for(Dispute, "before_insert")
+@event.listens_for(Dispute, "before_update")
+def _sync_active_transaction(_mapper: Any, _conn: Any, dispute: Dispute) -> None:
+    from services.rules.eligibility import is_active_case
+
+    state = DisputeState(dispute.state or DisputeState.SUBMITTED)  # None: the column default
+    dispute.active_transaction_id = dispute.transaction_id if is_active_case(state) else None

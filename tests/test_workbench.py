@@ -531,8 +531,64 @@ def test_automatic_credit_in_flight_blocks_humans(client: TestClient, db: sessio
                      ledger="CARD", requested_by_type=ActorType.RULES, requested_by="rules",
                      business_date=TODAY))  # fmt: skip
         s.commit()
-    assert "automatic credit" in view(client, case_id)["actions"]["blocked_reason"]
+    assert "automatic process" in view(client, case_id)["actions"]["blocked_reason"]
     assert decide(client, case_id).status_code == 409
+
+
+def test_agent_finishing_a_case_blocks_humans(client: TestClient, db: sessionmaker) -> None:
+    """Review fix: the agent recommended approval and is asking payments (Tier 1 in
+    DECISION_PENDING). An analyst must not decline it underneath."""
+    case_id = human_case(client, db, tier=1, merchant="Swiggy", rupees=None)
+    assert "automatic process" in view(client, case_id)["actions"]["blocked_reason"]
+    res = decide(client, case_id, decision="DECLINE", decline_reason="PAYMENT_SUCCEEDED")
+    assert (res.status_code, res.json()["code"]) == (409, "NOT_DECIDABLE")
+
+
+def test_posted_automatic_credit_still_blocks_humans(client: TestClient, db: sessionmaker) -> None:
+    """Review fix: payments posted the agent's credit but the case isn't APPROVED yet."""
+    case_id = human_case(client, db)
+    add_credit(db, case_id, ActorType.AGENT, CreditStatus.POSTED, "DISPUTE_APPROVED")
+    res = decide(client, case_id, decision="DECLINE", decline_reason="PAYMENT_SUCCEEDED")
+    assert res.status_code == 409
+
+
+def test_cannot_decline_while_an_approval_is_being_credited(
+    client: TestClient, db: sessionmaker, payments: Payments
+) -> None:
+    """Review fix: an analyst's credit is PENDING (ledger silent). Nobody may decline the case
+    or send it back to the customer; approving again finishes it."""
+    case_id = human_case(client, db)
+    add_credit(db, case_id, ActorType.HUMAN, CreditStatus.PENDING, "DISPUTE_APPROVED")
+    res = decide(client, case_id, VIKRAM, decision="DECLINE", decline_reason="PAYMENT_SUCCEEDED")
+    assert (res.status_code, res.json()["code"]) == (409, "CREDIT_IN_PROGRESS")
+    res = client.post(f"/review/cases/{case_id}/request-info", headers=as_(VIKRAM),
+                      json={"template_id": "ORDER_DETAILS"})  # fmt: skip
+    assert (res.status_code, res.json()["code"]) == (409, "CREDIT_IN_PROGRESS")
+    assert customer_view(client, case_id)["state"] == "DECISION_PENDING"
+
+
+def test_two_analysts_proposing_at_once_get_a_clear_answer(
+    client: TestClient, db: sessionmaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review fix: both passed the 'no proposal yet' check; the loser gets 409, not a 500."""
+    from services.api.review import service as review_service
+
+    case_id = human_case(client, db, tier=3)
+    assert decide(client, case_id, ASHA).json()["outcome"] == "PROPOSED"
+    monkeypatch.setattr(review_service, "proposal_for", lambda _s, _d: None)  # raced past it
+    res = decide(client, case_id, VIKRAM, decision="DECLINE", decline_reason="PAYMENT_SUCCEEDED")
+    assert (res.status_code, res.json()["code"]) == (409, "PROPOSAL_PENDING")
+
+
+def add_credit(db: sessionmaker, case_id: str, actor: ActorType, status: CreditStatus,
+               credit_type: str) -> None:  # fmt: skip
+    with db() as s:
+        d = s.scalar(select(Dispute).where(Dispute.case_id == case_id))
+        s.add(Credit(idempotency_key=f"{case_id}:{credit_type}", dispute_id=d.id,
+                     credit_type=credit_type, amount_paise=d.disputed_amount_paise, status=status,
+                     ledger="CARD", requested_by_type=actor, requested_by=str(actor.value),
+                     business_date=TODAY))  # fmt: skip
+        s.commit()
 
 
 # --- attachments ----------------------------------------------------------------

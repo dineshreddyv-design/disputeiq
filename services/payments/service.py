@@ -22,8 +22,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from services.api.audit import record_event
-from services.api.cases.facts import triage_facts
+from services.api.cases.facts import recommendation_on_record, triage_facts
 from services.api.enums import ActorType, CreditStatus, CreditType
+from services.api.locks import lock_member
 from services.api.models import AutoCreditBudgetDay, Credit, Dispute, Instrument, Transaction
 from services.payments.ledger_client import LedgerClient, LedgerError, ledger_for
 from services.rules.config_loader import TierConfig
@@ -83,11 +84,14 @@ def request_credit(
     if req.credit_type is CreditType.INSTANT:
         _ensure_budget_row(session, today)
 
-    dispute = session.scalar(
-        select(Dispute).where(Dispute.case_id == req.case_id).with_for_update()
-    )
-    if dispute is None:
+    member_id = session.scalar(select(Dispute.member_id).where(Dispute.case_id == req.case_id))
+    if member_id is None:
         return _refuse(session, req, key, ("CASE_NOT_FOUND",))
+    # One credit decision per member at a time: velocity counts, the case state and an
+    # in-progress withdrawal are all read after this, and stay true until we commit.
+    lock_member(session, member_id)
+    session.expire_all()
+    dispute = session.scalar(select(Dispute).where(Dispute.case_id == req.case_id))
 
     existing = _credit_by_key(session, key)
     if existing is not None:
@@ -128,14 +132,23 @@ def _facts(session: Session, req: CreditRequest, dispute: Dispute, today: date) 
         disputed_amount_paise=dispute.disputed_amount_paise,
         already_credited_paise=_credited_or_pending(session, dispute),
         triage=triage_facts(session, dispute, today),
-        recommendation=req.recommendation,
+        # Never trust the caller's version: rebuild it from the audit log.
+        recommendation=(
+            recommendation_on_record(session, dispute)
+            if req.requested_by_type is ActorType.AGENT
+            else None
+        ),
         approvers=approvers,
     )
 
 
 def _credited_or_pending(session: Session, dispute: Dispute) -> int:
+    """Credits on every dispute about the same payment (posted or in flight), not just this case,
+    so filing again after a withdrawal can never pay the same payment twice."""
     total = session.scalar(
-        select(func.sum(Credit.amount_paise)).where(Credit.dispute_id == dispute.id)
+        select(func.sum(Credit.amount_paise))
+        .join(Dispute, Credit.dispute_id == Dispute.id)
+        .where(Dispute.transaction_id == dispute.transaction_id)
     )
     return int(total or 0)
 

@@ -215,7 +215,7 @@ def _detail(session: Session, d: Dispute) -> CaseDetailOut:
         **_summary(d),
         description=d.customer_description,
         tier=d.tier,
-        can_withdraw=service.can_withdraw(d),
+        can_withdraw=service.can_withdraw(session, d),
         timeline=_timeline(service.state_history(session, d.case_id)),
         credits=[_credit(c) for c in service.case_credits(session, d)],
         attachments=[

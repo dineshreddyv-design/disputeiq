@@ -20,6 +20,7 @@ from services.api.cases.attachments import (
 )
 from services.api.cases.state_machine import DECIDED_STATES, can_transition, move_case
 from services.api.enums import ActorType, DisputeState, ReasonCode
+from services.api.locks import lock_member
 from services.api.models import Attachment, AuditEvent, Credit, Dispute, Instrument, Transaction
 from services.masking import mask_card_numbers
 from services.rules.config_loader import DisputeFormConfig, EligibilityConfig, TatConfig
@@ -81,6 +82,38 @@ def submit_dispute(
     amount = _disputed_amount(req.disputed_amount_paise, txn.amount_paise)
     files = _checked_files(req.attachments, form)
 
+    for _attempt in range(CASE_ID_ATTEMPTS):
+        dispute = _new_case(session, req, txn, today, tat, amount, description, files)
+        try:
+            session.commit()
+            return SubmitResult(dispute, created=True)
+        except IntegrityError:
+            session.rollback()
+            # Another submit won a race. Which unique rule did we hit?
+            earlier = _by_idempotency_key(session, req.idempotency_key)
+            if earlier is not None:  # the same submit, sent twice: return the first one
+                return SubmitResult(_same_request_or_refuse(earlier, req), created=False)
+            if _active_case_on(session, req.transaction_id) is not None:  # another open dispute
+                raise CaseError(
+                    "NOT_ELIGIBLE_DISPUTE_OPEN", _NOT_ELIGIBLE[Eligibility.DISPUTE_OPEN]
+                ) from None
+            # Otherwise two cases took the same case number: try again with the next one.
+    raise CaseError("BUSY", "Many disputes are being filed right now. Please try again.", 503)
+
+
+CASE_ID_ATTEMPTS = 5
+
+
+def _new_case(
+    session: Session,
+    req: SubmitRequest,
+    txn: Transaction,
+    today: date,
+    tat: TatConfig,
+    amount: int,
+    description: str,
+    files: list[CheckedFile],
+) -> Dispute:
     dispute = Dispute(
         case_id=_next_case_id(session, today.year),
         transaction_id=txn.id,
@@ -114,16 +147,11 @@ def submit_dispute(
         },
         rationale="Member filed a dispute",
     )
-    try:
-        session.commit()
-    except IntegrityError:
-        # Two submits with the same key raced each other: the other one won, return it.
-        session.rollback()
-        earlier = _by_idempotency_key(session, req.idempotency_key)
-        if earlier is None:
-            raise
-        return SubmitResult(_same_request_or_refuse(earlier, req), created=False)
-    return SubmitResult(dispute, created=True)
+    return dispute
+
+
+def _active_case_on(session: Session, txn_id: int) -> Dispute | None:
+    return session.scalar(select(Dispute).where(Dispute.active_transaction_id == txn_id))
 
 
 def _checked_description(text: str, form: DisputeFormConfig) -> str:
@@ -283,8 +311,18 @@ def is_open(dispute: Dispute) -> bool:
     return dispute.state not in DECIDED_STATES
 
 
-def can_withdraw(dispute: Dispute) -> bool:
-    return can_transition(dispute.state, DisputeState.WITHDRAWN)
+def can_withdraw(session: Session, dispute: Dispute) -> bool:
+    """Only while the case is open and no money has started moving on it."""
+    return can_transition(dispute.state, DisputeState.WITHDRAWN) and not _has_credit(
+        session, dispute
+    )
+
+
+def _has_credit(session: Session, dispute: Dispute) -> bool:
+    return (
+        session.scalar(select(Credit.id).where(Credit.dispute_id == dispute.id).limit(1))
+        is not None
+    )
 
 
 # --- information requests -------------------------------------------------------
@@ -346,7 +384,17 @@ def withdraw_dispute(session: Session, member_id: int, case_id: str) -> Dispute:
     dispute = get_member_dispute(session, member_id, case_id)
     if dispute.state is DisputeState.WITHDRAWN:
         return dispute  # already withdrawn: a retry is harmless
-    if not can_withdraw(dispute):
+    # Same lock as payments: a credit can't start while we check, nor start after we withdraw.
+    lock_member(session, member_id)
+    session.refresh(dispute)
+    if _has_credit(session, dispute):
+        session.rollback()
+        raise CaseError(
+            "CREDIT_IN_PROGRESS", "Money is already on its way for this dispute, so it can't be "
+            "withdrawn.",
+        )  # fmt: skip
+    if not can_transition(dispute.state, DisputeState.WITHDRAWN):
+        session.rollback()
         raise CaseError("CANNOT_WITHDRAW", "This case has been decided and can't be withdrawn.")
     move_case(
         session,

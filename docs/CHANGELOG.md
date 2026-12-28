@@ -167,6 +167,27 @@
 - `up.ps1` now points to the demo sign-in page (http://localhost:3000).
 - Decision recorded: the placeholder repeat-disputer rule stays as it is until the PRD value arrives.
 
+### Code review fixes
+Eight issues from a code review, each with a test (518 pytest + 8 Playwright, all passing).
+- **One active dispute per payment, enforced by the database** (migration `0006`,
+  `disputes.active_transaction_id`, unique; NULL once a case is closed or withdrawn). Two tabs filing
+  at once: the second gets the normal "already disputed" answer.
+- **Case numbers**: if two submits take the same number, the loser retries with the next one (no 500).
+- **One money decision per member at a time** (`services/api/locks.py`): payments, withdrawals and
+  analyst declines take the same member lock, so velocity limits hold under concurrent requests and a
+  withdrawal can't slip in while a credit starts.
+- **No withdrawing once money is moving** on a case (`CREDIT_IN_PROGRESS`), and credits are capped per
+  payment across every dispute about it, so withdraw-and-refile can never pay twice.
+- **The automatic process keeps its case**: analysts can't decide a case while the agent is asking
+  payments (Tier 1 in `DECISION_PENDING`) or once a rules/agent credit exists; the worker retries the
+  agent's request if payments was down.
+- **No decline over an approval still being credited**: while an analyst's credit is `PENDING`,
+  decline, confirm-decline and ask-the-customer are refused; approving again finishes it.
+- **Model confidence can't approve on its own**: Tier 1 confidence is the classifier's confidence
+  capped by the bank records (0 without them), and payments rebuilds the agent's recommendation from
+  the audit log, ignoring what the caller sends.
+- **Two analysts proposing at once**: the second gets "a decision is already waiting" (409), not a 500.
+
 ## Sprint 1 (complete)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.

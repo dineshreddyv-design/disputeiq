@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from services.api.audit import record_event
 from services.api.cases.service import SubmitRequest, submit_dispute
 from services.api.cases.state_machine import move_case
 from services.api.db import get_session
@@ -176,7 +177,24 @@ def approve(db: sessionmaker, ledger: object, case_id: str, rupees: int, **extra
     )  # fmt: skip
 
 
+def agent_on_record(db: sessionmaker, case_id: str, rec: AgentRecommendation) -> None:
+    """Write what the agent's pipeline writes: the classification, the bank-records check and,
+    for an approval, the recommendation. Payments reads these, never the request body."""
+    with db() as s:
+        events = [
+            (ActorType.AGENT, "CASE_CLASSIFIED", {"confidence": rec.confidence}),
+            (ActorType.AGENT, "EVIDENCE_CHECKED", {"complete": rec.evidence_complete}),
+        ]
+        if rec.outcome is AgentOutcome.APPROVE:
+            events.append((ActorType.AGENT, "AGENT_RECOMMENDED_APPROVE", {}))
+        for actor, action, outputs in events:
+            record_event(s, case_id=case_id, actor_type=actor, actor_id="agent:test",
+                         action=action, outputs=outputs)  # fmt: skip
+        s.commit()
+
+
 def agent_approve(db: sessionmaker, ledger: object, case_id: str, rupees: int, rec=APPROVE):
+    agent_on_record(db, case_id, rec)
     return pay(
         db, ledger, case_id, credit_type=CreditType.DISPUTE_APPROVED, rupees=rupees,
         actor=ActorType.AGENT, by="agent:resolver", recommendation=rec,
@@ -327,25 +345,51 @@ def test_ledger_down_then_retry_posts_once(db, ledger) -> None:
 
 
 def test_racing_duplicate_requests_credit_once(db, ledger, monkeypatch) -> None:
-    """A second identical request lands between this one's checks and its save."""
+    """An identical request finishes while this one waits for the member's lock."""
     case = open_case(db)
-    real_blockers = payments_service.credit_blockers
+    real_lock = payments_service.lock_member
     raced = []
 
-    def blockers_then_race(facts, config):
-        reasons = real_blockers(facts, config)
+    def competitor_first(session, member_id):
         if not raced:
-            raced.append(None)  # set first: the duplicate runs these checks too
-            raced[0] = pay(db, ledger, case)  # the duplicate wins the race
-        return reasons
+            raced.append(None)  # set first: the duplicate takes this path too
+            raced[0] = pay(db, ledger, case)
+        real_lock(session, member_id)
 
-    monkeypatch.setattr(payments_service, "credit_blockers", blockers_then_race)
+    monkeypatch.setattr(payments_service, "lock_member", competitor_first)
     result = pay(db, ledger, case)
 
     assert raced[0].outcome is Outcome.POSTED
     assert result.outcome is Outcome.POSTED and result.replayed
     assert count(db, Credit) == 1 and count(db, LedgerPosting) == 1
     assert credited(db, case) == 99 * RUPEE and budget_used(db) == 99 * RUPEE
+
+
+def test_two_instant_credits_at_once_respect_the_30_day_limit(db, ledger, monkeypatch) -> None:
+    """Priya has one instant credit. Two more race: the second waits for the member lock, then
+    counts the first, so the 30-day limit (2) holds."""
+    used: set[int] = set()
+    first = open_case(db, member=PRIYA)
+    used.add(merchant_of(db, first))
+    assert pay(db, ledger, first).outcome is Outcome.POSTED
+    a = open_case(db, member=PRIYA, avoid_merchants=frozenset(used))
+    used.add(merchant_of(db, a))
+    b = open_case(db, member=PRIYA, avoid_merchants=frozenset(used))
+    real_lock = payments_service.lock_member
+    raced = []
+
+    def other_case_first(session, member_id):
+        if not raced:
+            raced.append(None)
+            raced[0] = pay(db, ledger, a)
+        real_lock(session, member_id)
+
+    monkeypatch.setattr(payments_service, "lock_member", other_case_first)
+    result = pay(db, ledger, b)
+    assert raced[0].outcome is Outcome.POSTED
+    assert result.outcome is Outcome.REFUSED
+    assert result.reasons == ("TIER0_TOO_MANY_AUTO_CREDITS_30D",)
+    assert count(db, LedgerPosting) == 2
 
 
 def test_same_key_with_a_different_amount_is_refused(db, ledger) -> None:
@@ -414,6 +458,46 @@ def test_agent_confidence_just_below_threshold_is_refused(db, ledger) -> None:
     assert_nothing_posted(db, case)
 
 
+def test_agent_confidence_in_the_request_is_ignored(db, ledger) -> None:
+    """Review fix: the audit log says 0.5 (or the member's text talked the model up and the bank
+    records don't back it). A caller claiming 0.99 in the request changes nothing."""
+    case = open_case(db, rupees=2_000, tier=1, state=DisputeState.DECISION_PENDING)
+    agent_on_record(db, case, AgentRecommendation(AgentOutcome.APPROVE, 0.5, True))
+    claimed = AgentRecommendation(AgentOutcome.APPROVE, 0.99, True)
+    result = pay(db, ledger, case, credit_type=CreditType.DISPUTE_APPROVED, rupees=2_000,
+                 actor=ActorType.AGENT, by="agent:resolver", recommendation=claimed)  # fmt: skip
+    assert "CONFIDENCE_BELOW_THRESHOLD" in result.reasons
+    assert_nothing_posted(db, case)
+
+
+def test_model_confidence_cannot_replace_bank_records(db, ledger) -> None:
+    """Review fix: the model says 1.0, the bank records don't back the member: confidence is 0."""
+    case = open_case(db, rupees=2_000, tier=1, state=DisputeState.DECISION_PENDING)
+    result = agent_approve(db, ledger, case, 2_000,
+                           rec=AgentRecommendation(AgentOutcome.APPROVE, 1.0, False))  # fmt: skip
+    assert {"CONFIDENCE_BELOW_THRESHOLD", "EVIDENCE_INCOMPLETE"} <= set(result.reasons)
+    assert_nothing_posted(db, case)
+
+
+def test_refiling_after_withdrawal_cannot_pay_the_same_payment_twice(db, ledger) -> None:
+    """Review fix: credits are capped per payment, across every dispute about it."""
+    case = open_case(db)
+    assert pay(db, ledger, case).outcome is Outcome.POSTED
+    with db() as s:  # the old race: withdrawn after the credit started
+        d = s.scalar(select(Dispute).where(Dispute.case_id == case))
+        txn = d.transaction_id
+        move_case(s, d, DisputeState.WITHDRAWN, actor_type=ActorType.MEMBER, actor_id="member:1")
+        again = Dispute(case_id="DSP-2026-099999", transaction_id=txn, member_id=d.member_id,
+                        reason_code=ReasonCode.FAILED_TXN, state=DisputeState.DECISION_PENDING,
+                        tier=2, tat_due_date=TODAY, submitted_on=TODAY,
+                        disputed_amount_paise=d.disputed_amount_paise)  # fmt: skip
+        s.add(again)
+        s.commit()
+    result = approve(db, ledger, "DSP-2026-099999", 99)
+    assert result.reasons == ("CREDIT_EXCEEDS_DISPUTED_AMOUNT",)
+    assert count(db, LedgerPosting) == 1
+
+
 def test_agent_within_limits_posts(db, ledger) -> None:
     case = open_case(db, rupees=2_000, tier=1, state=DisputeState.DECISION_PENDING)
     assert agent_approve(db, ledger, case, 2_000).outcome is Outcome.POSTED
@@ -468,28 +552,28 @@ def test_daily_budget_exhausted_is_refused(db, ledger) -> None:
 
 
 def test_budget_taken_by_someone_else_after_the_checks_is_refused(db, ledger, monkeypatch) -> None:
-    """Checks saw room in the budget, but another credit used it up before this one saved."""
+    """Checks saw room in the budget, but another member's credit used it up before this one
+    saved (the member lock does not cover other members: the budget UPDATE itself must refuse)."""
     case = open_case(db)
     limit = CFG.tier0.daily_budget_paise
-    real_blockers = payments_service.credit_blockers
+    real_take = payments_service._take_budget
 
-    def blockers_then_spend(facts, config):
-        reasons = real_blockers(facts, config)
-        with db() as other:
-            other.execute(
-                update(AutoCreditBudgetDay)
-                .where(AutoCreditBudgetDay.day == TODAY)
-                .values(used_paise=limit)
-            )
-            other.commit()
-        return reasons
+    def spent_elsewhere_then_take(session, day, amount, limit_):
+        # On SQLite another connection can't write while we hold the lock, so the other
+        # member's spend is written through this connection, after our checks ran.
+        session.execute(
+            update(AutoCreditBudgetDay)
+            .where(AutoCreditBudgetDay.day == day)
+            .values(used_paise=limit)
+        )
+        return real_take(session, day, amount, limit_)
 
-    monkeypatch.setattr(payments_service, "credit_blockers", blockers_then_spend)
+    monkeypatch.setattr(payments_service, "_take_budget", spent_elsewhere_then_take)
     result = pay(db, ledger, case)
     assert result.outcome is Outcome.REFUSED
     assert result.reasons == ("TIER0_DAILY_BUDGET_EXHAUSTED",)
     assert count(db, Credit) == 0 and count(db, LedgerPosting) == 0
-    assert budget_used(db) == limit  # not pushed over the limit
+    assert budget_used(db) == 0  # the whole attempt rolled back, the budget untouched
 
 
 # --- HTTP ---------------------------------------------------------------------

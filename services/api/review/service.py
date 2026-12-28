@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from services.api.audit import record_event
@@ -29,6 +30,7 @@ from services.api.enums import (
     InstrumentType,
     ReasonCode,
 )
+from services.api.locks import lock_member
 from services.api.models import (
     AuditEvent,
     Credit,
@@ -166,12 +168,28 @@ def info_requests_made(events: list[AuditEvent]) -> int:
 
 
 def automatic_credit_in_flight(session: Session, dispute: Dispute) -> bool:
-    """A rules or agent credit that payments has not confirmed yet: the worker will finish it."""
+    """The automatic process owns this case for now: the rules or the agent have started a credit
+    (whatever its status), or the agent has recommended approval and is asking payments (a Tier 1
+    case in DECISION_PENDING; a refusal moves it to Tier 2). The worker finishes it either way."""
+    if dispute.state is S.DECISION_PENDING and dispute.tier == 1:
+        return True
+    return (
+        session.scalar(
+            select(Credit.id).where(
+                Credit.dispute_id == dispute.id, Credit.requested_by_type.in_(_AUTOMATIC)
+            )
+        )
+        is not None
+    )
+
+
+def human_credit_pending(session: Session, dispute: Dispute) -> bool:
+    """An analyst's approval whose credit the ledger has not confirmed yet."""
     return (
         session.scalar(
             select(Credit.id).where(
                 Credit.dispute_id == dispute.id,
-                Credit.requested_by_type.in_(_AUTOMATIC),
+                Credit.requested_by_type == ActorType.HUMAN,
                 Credit.status == CreditStatus.PENDING,
             )
         )
@@ -230,8 +248,30 @@ def _blocked_reason(session: Session, dispute: Dispute, staff: StaffMember) -> s
     if dispute.state is not S.DECISION_PENDING:
         return "Only cases waiting for a decision can be decided."
     if automatic_credit_in_flight(session, dispute):
-        return "An automatic credit is still being posted for this case."
+        return "The automatic process is crediting this case. It will finish on its own."
     return None
+
+
+def _refuse_if_credit_pending(session: Session, dispute: Dispute) -> None:
+    if human_credit_pending(session, dispute):
+        raise CaseError(
+            "CREDIT_IN_PROGRESS",
+            "An approval for this case is still being credited. Approve again to finish it; it "
+            "can't be declined or sent back to the customer now.",
+        )
+
+
+def _lock_and_recheck(session: Session, dispute: Dispute, staff: StaffMember) -> None:
+    """Take the member's lock (the same one payments takes) and check again, so a credit can't
+    start between our check and our write. Only for changes that make no HTTP call."""
+    lock_member(session, dispute.member_id)
+    session.refresh(dispute)
+    try:
+        _check_open_for_decision(session, dispute, staff)
+        _refuse_if_credit_pending(session, dispute)
+    except CaseError:
+        session.rollback()
+        raise
 
 
 # --- decisions ------------------------------------------------------------------
@@ -263,6 +303,8 @@ def decide(
     clean_note = _clean_note(note)
 
     if approvals_needed(dispute.tier, dispute.disputed_amount_paise, tiers) == 2:
+        if decision == DECLINE:
+            _refuse_if_credit_pending(session, dispute)
         session.add(
             DecisionProposal(
                 dispute_id=dispute.id,
@@ -277,7 +319,13 @@ def decide(
                inputs={"decline_reason": reason, "note": clean_note},
                outputs={"waiting_for": "second analyst"},
                rationale="Maker-checker: a second analyst must confirm")  # fmt: skip
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:  # another analyst proposed at the same moment and got there first
+            session.rollback()
+            raise CaseError(
+                "PROPOSAL_PENDING", "A decision is already waiting for a second analyst."
+            ) from None
         return DecisionResult("PROPOSED", "Sent to a second analyst to confirm.")
     return _carry_out(session, dispute, staff, decision, reason, clean_note, (), payments, review)
 
@@ -339,6 +387,7 @@ def request_info(
             f"This case has already gone back to the customer "
             f"{review.max_info_requests_per_case} times.",
         )
+    _lock_and_recheck(session, dispute, staff)
     _event(session, dispute, staff, "INFO_REQUESTED",
            inputs={"template_id": template_id},
            outputs={"title": template.title, "message": template.message},
@@ -385,6 +434,7 @@ def _carry_out(
     review: ReviewConfig,
 ) -> DecisionResult:
     if decision == DECLINE:
+        _lock_and_recheck(session, dispute, staff)
         _record_decision(session, dispute, staff, DECLINE, decline_reason, note, other_approvers)
         move_case(session, dispute, S.DECLINED, actor_type=ActorType.HUMAN, actor_id=staff.id,
                   rationale=review.decline_reasons[decline_reason or ""].analyst)  # fmt: skip

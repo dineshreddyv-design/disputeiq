@@ -31,7 +31,7 @@ from services.agent.classify import Classification, classify_dispute
 from services.agent.claude_cli import UsageLimitError
 from services.agent.evidence import Evidence, MocksReader, assess, fetch_ledger_view
 from services.api.audit import record_event
-from services.api.cases.facts import triage_facts
+from services.api.cases.facts import recommendation_on_record, tier1_confidence, triage_facts
 from services.api.cases.state_machine import move_case
 from services.api.enums import ActorType, CreditType, DisputeState
 from services.api.models import AuditEvent, Credit, Dispute, Transaction
@@ -112,6 +112,10 @@ def resume_case(session: Session, case_id: str, deps: Deps) -> DisputeState:
         return _request(session, dispute, deps, CreditType.INSTANT, ActorType.RULES)
     if dispute.state is S.INVESTIGATING and dispute.tier == 1:
         return _investigate(session, dispute, deps)
+    if dispute.state is S.DECISION_PENDING and dispute.tier == 1:
+        # The agent recommended approval but payments didn't answer: ask again. Humans can't
+        # decide the case meanwhile (a refusal moves it to Tier 2, which hands it to them).
+        return _request(session, dispute, deps, CreditType.DISPUTE_APPROVED, ActorType.AGENT)
     return dispute.state
 
 
@@ -129,6 +133,7 @@ def cases_needing_work(session: Session, limit: int) -> list[str]:
                 (
                     ((Dispute.state == S.TRIAGED) & (Dispute.tier == 0))
                     | ((Dispute.state == S.INVESTIGATING) & (Dispute.tier == 1))
+                    | ((Dispute.state == S.DECISION_PENDING) & (Dispute.tier == 1))
                 )
                 & Dispute.case_id.in_(triaged_here)
             )
@@ -224,8 +229,11 @@ def _investigate(session: Session, dispute: Dispute, deps: Deps) -> DisputeState
 
 def _recommendation(session: Session, dispute: Dispute, evidence: Evidence) -> AgentRecommendation:
     """The agent only ever recommends approval (agents never decline). Without complete evidence
-    the rules send the case to a human (EVIDENCE_INCOMPLETE). Confidence is the classifier's."""
-    confidence = _classifier_confidence(session, dispute.case_id)
+    the rules send the case to a human (EVIDENCE_INCOMPLETE). The classifier's confidence can only
+    lower confidence, never raise it above what the bank records support (tier1_confidence)."""
+    confidence = tier1_confidence(
+        _classifier_confidence(session, dispute.case_id), evidence.complete
+    )
     return AgentRecommendation(AgentOutcome.APPROVE, confidence, evidence.complete)
 
 
@@ -347,20 +355,7 @@ def _classifier_confidence(session: Session, case_id: str) -> float:
 
 
 def _recommendation_from_audit(session: Session, dispute: Dispute) -> AgentRecommendation:
-    outputs = session.scalar(
-        select(AuditEvent.outputs)
-        .where(
-            AuditEvent.case_id == dispute.case_id,
-            AuditEvent.action == "AGENT_RECOMMENDED_APPROVE",
-        )
-        .order_by(AuditEvent.id.desc())
-    )
-    if not outputs:
-        return AgentRecommendation(AgentOutcome.DECLINE, 0.0, False)
-    return AgentRecommendation(
-        AgentOutcome(outputs["outcome"]), float(outputs["confidence"]),
-        bool(outputs["evidence_complete"]),
-    )  # fmt: skip
+    return recommendation_on_record(session, dispute)
 
 
 def _rec_dict(rec: AgentRecommendation) -> dict[str, Any]:

@@ -9,9 +9,16 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from services.api.enums import CreditType
-from services.api.models import AutoCreditBudgetDay, Credit, Dispute, Member, Transaction
-from services.rules.tiering import AutoCredit, TriageFacts
+from services.api.enums import ActorType, CreditType
+from services.api.models import (
+    AuditEvent,
+    AutoCreditBudgetDay,
+    Credit,
+    Dispute,
+    Member,
+    Transaction,
+)
+from services.rules.tiering import AgentOutcome, AgentRecommendation, AutoCredit, TriageFacts
 
 
 def triage_facts(session: Session, dispute: Dispute, today: date) -> TriageFacts:
@@ -75,3 +82,39 @@ def auto_credit_used_on(session: Session, day: date) -> int:
         session.scalar(select(AutoCreditBudgetDay.used_paise).where(AutoCreditBudgetDay.day == day))
         or 0
     )
+
+
+# --- the agent's recommendation, rebuilt from the audit log --------------------
+
+
+def tier1_confidence(classifier_confidence: float, evidence_complete: bool) -> float:
+    """Confidence for a Tier 1 decision. The classifier reads the member's own words, so its number
+    can only pull confidence down (send the case to a human), never push it up: without bank
+    records that back the member, confidence is 0 whatever the model says."""
+    evidence_confidence = 1.0 if evidence_complete else 0.0
+    return min(max(classifier_confidence, 0.0), evidence_confidence)
+
+
+def recommendation_on_record(session: Session, dispute: Dispute) -> AgentRecommendation:
+    """What the agent recommended, from the append-only audit log, never from a request body:
+    the latest classification, the latest bank-records check and the agent's recommendation."""
+    classified = _latest_outputs(session, dispute.case_id, "CASE_CLASSIFIED")
+    evidence = _latest_outputs(session, dispute.case_id, "EVIDENCE_CHECKED", ActorType.AGENT)
+    recommended = _latest_outputs(
+        session, dispute.case_id, "AGENT_RECOMMENDED_APPROVE", ActorType.AGENT
+    )
+    complete = bool(evidence and evidence.get("complete"))
+    confidence = tier1_confidence(float((classified or {}).get("confidence", 0.0)), complete)
+    outcome = AgentOutcome.APPROVE if recommended is not None else AgentOutcome.DECLINE
+    return AgentRecommendation(outcome, confidence, complete)
+
+
+def _latest_outputs(
+    session: Session, case_id: str, action: str, actor: ActorType | None = None
+) -> dict | None:
+    query = select(AuditEvent.outputs).where(
+        AuditEvent.case_id == case_id, AuditEvent.action == action
+    )
+    if actor is not None:
+        query = query.where(AuditEvent.actor_type == actor)
+    return session.scalar(query.order_by(AuditEvent.id.desc()).limit(1))
