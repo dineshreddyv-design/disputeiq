@@ -47,7 +47,7 @@ scripts             PowerShell scripts
 ## What works (Sprint 1)
 - **Transactions screen** (`/app/transactions`): Rahul M.'s credit card, debit card and UPI transactions in one
   list, newest first, with search (merchant or amount), filter chips and "Show more" paging.
-  Each row shows what the member can do: **Dispute** (opens a placeholder form), **Refunded <date>**,
+  Each row shows what the member can do: **Dispute** (opens the dispute form), **Refunded <date>**,
   **Dispute open** (links to the case), *Pending* (not settled yet) or *Past window* (too old).
 - **API** `GET /members/{id}/transactions?instrument=&q=&cursor=&limit=`, with dispute eligibility decided by
   `services/rules/eligibility.py` using windows from `services/rules/config/eligibility.yaml`
@@ -59,7 +59,24 @@ scripts             PowerShell scripts
 
 The demo pins "today" to 6 Nov 2026 (`DEMO_TODAY` in `.env`) so the list looks like the mockup.
 
-## Sprint 2 so far (back end only; screens come in steps 5-6)
+## Sprint 2 so far
+### Customer screens
+- **File a dispute** (`/app/disputes/new?txn=`, from a row's **Dispute** button): pick a reason in plain words,
+  describe what happened, optionally dispute only part of a wrong amount, attach up to 3 receipts or
+  screenshots (PDF, PNG or JPEG, 5 MB each), review, submit. A double tap or retry never files twice.
+- **Track case** (`/app/disputes/<case id>`): case number, resolve-by date, a plain-words timeline, any
+  credit posted, and **Withdraw** while the case is open. The page updates by itself while the case moves.
+- **My disputes** (`/app/disputes`): open and closed cases with status chips.
+
+| File a dispute | Track case | My disputes |
+|---|---|---|
+| ![File a dispute](docs/screenshots/file-dispute-review.png) | ![Track case](docs/screenshots/track-case.png) | ![My disputes](docs/screenshots/my-disputes.png) |
+
+Form limits (description length, file count, size and types) live in `services/rules/config/disputes.yaml`.
+The browser tests use their own throwaway database (`data/e2e.db`), so `.\scripts\test.ps1` never adds
+test cases to the demo data.
+
+### Back end
 - **Cases**: file, list, view and withdraw a dispute (`/members/{id}/disputes`), one state machine for every
   status change, a due date from `tat.yaml`, every step in the audit log.
 - **Tier rules**: `services/rules/tiering.py`, thresholds in `services/rules/config/tiers.yaml`.

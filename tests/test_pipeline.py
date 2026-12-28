@@ -29,6 +29,7 @@ from services.payments.main import app as payments_app
 from services.payments.main import get_ledger, get_today
 from services.rules.config_loader import (
     automation_config,
+    dispute_form_config,
     eligibility_config,
     tat_config,
     tier_config,
@@ -139,6 +140,7 @@ def file(
             TODAY,
             eligibility_config(),
             tat_config(),
+            dispute_form_config(),
         )
         return result.dispute.case_id
 

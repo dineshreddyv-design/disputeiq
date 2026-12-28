@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { NewDisputePlaceholder } from "./NewDisputePlaceholder";
+import { NewDisputeForm } from "./NewDisputeForm";
 
 export const metadata: Metadata = { title: "File a dispute · DisputeIQ" };
 
 export default function NewDisputePage() {
   return (
     <Suspense>
-      <NewDisputePlaceholder />
+      <NewDisputeForm />
     </Suspense>
   );
 }

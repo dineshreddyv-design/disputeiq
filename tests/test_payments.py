@@ -42,7 +42,12 @@ from services.payments.ledger_client import HttpLedgerClient, LedgerError, Posti
 from services.payments.main import app as payments_app
 from services.payments.main import get_ledger, get_today
 from services.payments.service import CreditRequest, CreditResult, Outcome, request_credit
-from services.rules.config_loader import eligibility_config, tat_config, tier_config
+from services.rules.config_loader import (
+    dispute_form_config,
+    eligibility_config,
+    tat_config,
+    tier_config,
+)
 from services.rules.tiering import AgentOutcome, AgentRecommendation
 
 TODAY = date(2026, 11, 6)
@@ -100,6 +105,7 @@ def open_case(
             TODAY,
             eligibility_config(),
             tat_config(),
+            dispute_form_config(),
         )
         dispute = result.dispute
         move_case(s, dispute, DisputeState.TRIAGED, actor_type=ActorType.RULES, actor_id="rules")

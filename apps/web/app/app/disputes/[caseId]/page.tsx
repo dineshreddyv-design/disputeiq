@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { CasePlaceholder } from "./CasePlaceholder";
+import { CaseTracker } from "./CaseTracker";
 
 export const metadata: Metadata = { title: "Track case · DisputeIQ" };
 
 export default function CasePage() {
   return (
     <Suspense>
-      <CasePlaceholder />
+      <CaseTracker />
     </Suspense>
   );
 }

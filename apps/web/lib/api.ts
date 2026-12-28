@@ -54,3 +54,135 @@ export async function fetchTransactions(
   if (!res.ok) throw new Error(`Could not load transactions (${res.status})`);
   return res.json();
 }
+
+// --- disputes (Sprint 2 step 5) ---------------------------------------------------
+
+export type ReasonCode =
+  | "FAILED_TXN"
+  | "CREDIT_NOT_PROCESSED"
+  | "NOT_RECEIVED"
+  | "DUPLICATE_OR_WRONG_AMOUNT"
+  | "RECURRING_AFTER_CANCEL";
+
+export type CaseState =
+  | "SUBMITTED"
+  | "TRIAGED"
+  | "INVESTIGATING"
+  | "AWAITING_MERCHANT"
+  | "AWAITING_NETWORK"
+  | "AWAITING_CUSTOMER"
+  | "DECISION_PENDING"
+  | "APPROVED"
+  | "DECLINED"
+  | "CLOSED"
+  | "WITHDRAWN"
+  | "REOPENED";
+
+export interface CaseSummary {
+  case_id: string;
+  state: CaseState;
+  is_open: boolean;
+  reason_code: ReasonCode;
+  disputed_amount_paise: number;
+  credited_amount_paise: number;
+  tat_due_date: string;
+  created_at: string;
+  transaction: {
+    id: number;
+    txn_date: string;
+    amount_paise: number;
+    merchant_name: string;
+    instrument_type: InstrumentType;
+    instrument_label: string;
+    instrument_masked_id: string;
+  };
+}
+
+export interface CaseDetail extends CaseSummary {
+  description: string | null;
+  tier: number | null;
+  can_withdraw: boolean;
+  timeline: { state: CaseState; at: string; actor_type: string }[];
+  credits: {
+    credit_type: "INSTANT" | "DISPUTE_APPROVED" | "TAT_COMPENSATION";
+    amount_paise: number;
+    status: "PENDING" | "POSTED";
+    posted_at: string | null;
+  }[];
+  attachments: { filename: string; content_type: string; size_bytes: number }[];
+}
+
+export interface DisputeFormRules {
+  reason_codes: ReasonCode[];
+  description_min_chars: number;
+  description_max_chars: number;
+  attachments: { max_files: number; max_bytes_per_file: number; allowed_types: string[] };
+}
+
+export interface NewDispute {
+  transaction_id: number;
+  reason_code: ReasonCode;
+  description: string;
+  idempotency_key: string;
+  disputed_amount_paise?: number;
+  attachments: { filename: string; data_base64: string }[];
+}
+
+/** A refusal from the API, with its stable code (e.g. NOT_ELIGIBLE_DISPUTE_OPEN). */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null = null,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit, what = "load this"): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError(`Could not reach DisputeIQ to ${what}`, 0);
+  }
+  if (res.ok) return res.json();
+  const body: unknown = await res.json().catch(() => null);
+  if (body && typeof body === "object" && "code" in body && "message" in body) {
+    throw new ApiError(String(body.message), res.status, String(body.code));
+  }
+  throw new ApiError(`Could not ${what} (${res.status})`, res.status);
+}
+
+const member = () => `/members/${DEMO_MEMBER_ID}`;
+
+export const fetchTransaction = (id: number, signal?: AbortSignal) =>
+  request<Transaction>(`${member()}/transactions/${id}`, { signal }, "load the transaction");
+
+export const fetchDisputeForm = (signal?: AbortSignal) =>
+  request<DisputeFormRules>("/dispute-form", { signal }, "load the form");
+
+export const fetchCases = (signal?: AbortSignal) =>
+  request<{ items: CaseSummary[] }>(`${member()}/disputes`, { signal }, "load your disputes");
+
+export const fetchCase = (caseId: string, signal?: AbortSignal) =>
+  request<CaseDetail>(
+    `${member()}/disputes/${encodeURIComponent(caseId)}`,
+    { signal },
+    "load the case",
+  );
+
+export const submitDispute = (body: NewDispute) =>
+  request<CaseDetail>(
+    `${member()}/disputes`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    "file the dispute",
+  );
+
+export const withdrawCase = (caseId: string) =>
+  request<CaseDetail>(
+    `${member()}/disputes/${encodeURIComponent(caseId)}/withdraw`,
+    { method: "POST" },
+    "withdraw the dispute",
+  );

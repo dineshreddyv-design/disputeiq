@@ -180,6 +180,26 @@ def list_transactions(
     )
 
 
+@router.get("/members/{member_id}/transactions/{txn_id}", response_model=TransactionOut)
+def get_transaction(
+    member_id: int,
+    txn_id: int,
+    session: Annotated[Session, Depends(get_session)],
+    today: Annotated[date, Depends(get_today)],
+    config: Annotated[EligibilityConfig, Depends(get_eligibility_config)],
+) -> TransactionOut:
+    """One of the member's transactions, with its dispute eligibility (for the dispute form)."""
+    txn = session.scalar(
+        select(Transaction)
+        .join(Instrument)
+        .where(Transaction.id == txn_id, Instrument.member_id == member_id)
+        .options(joinedload(Transaction.instrument), joinedload(Transaction.merchant))
+    )
+    if txn is None:
+        raise HTTPException(status_code=404, detail="transaction not found")
+    return _to_out(txn, _open_cases(session, [txn.id]).get(txn.id), today, config)
+
+
 def _open_cases(session: Session, txn_ids: list[int]) -> dict[int, str]:
     if not txn_ids:
         return {}

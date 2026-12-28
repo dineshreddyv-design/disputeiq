@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -149,6 +150,31 @@ class Dispute(Base):
     )
 
     transaction: Mapped[Transaction] = relationship(back_populates="disputes")
+    attachments: Mapped[list["Attachment"]] = relationship(
+        back_populates="dispute", order_by="Attachment.id"
+    )
+
+
+class Attachment(Base):
+    """A file the member added when filing (receipt, screenshot). Data only: never instructions.
+
+    `content_type` is what the server detected from the file's first bytes, not what the browser
+    claimed. `filename` is cleaned of any folder path and odd characters before saving.
+    """
+
+    __tablename__ = "attachments"
+    __table_args__ = (CheckConstraint("size_bytes > 0", name="ck_attachment_size_positive"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dispute_id: Mapped[int] = mapped_column(ForeignKey("disputes.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(120))
+    content_type: Mapped[str] = mapped_column(String(60))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    dispute: Mapped[Dispute] = relationship(back_populates="attachments")
 
 
 class AuditEvent(Base):

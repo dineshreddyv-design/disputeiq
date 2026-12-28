@@ -1,14 +1,18 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Starts the API (reads the seeded SQLite DB) and the web app, unless they are already running
-// (for example after .\scripts\up.ps1). Run .\scripts\seed.ps1 first; .\scripts\test.ps1 does.
+// Starts a test-only API on port 8001 with a fresh throwaway database (data/e2e.db, see
+// tests/e2e_server.py), and the web app unless it is already running (e.g. after .\scripts\up.ps1).
+// The tests send the web app's API calls to port 8001 (e2e/fixtures.ts), so filing disputes in a
+// test never changes the demo database.
 const isWindows = process.platform === "win32";
 // Relative to the repo root, which is the API server's working folder (cwd below).
 const python = isWindows ? ".venv\\Scripts\\python.exe" : ".venv/bin/python";
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  timeout: 90_000,
+  // The dev server builds each page the first time it is opened, which can take several seconds.
+  expect: { timeout: 15_000 },
   retries: 0,
   reporter: [["list"]],
   use: {
@@ -18,10 +22,10 @@ export default defineConfig({
   projects: [{ name: "mobile-chromium", use: { ...devices["Pixel 7"] } }],
   webServer: [
     {
-      command: `${python} -m uvicorn services.api.main:app --port 8000`,
+      command: `${python} -m tests.e2e_server`,
       cwd: "../..",
-      url: "http://localhost:8000/health",
-      reuseExistingServer: true,
+      url: "http://127.0.0.1:8001/health",
+      reuseExistingServer: false,
       timeout: 60_000,
     },
     {

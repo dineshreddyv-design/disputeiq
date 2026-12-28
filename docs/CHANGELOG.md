@@ -89,6 +89,33 @@
   disagreement, fraud, model failure, usage limit, switch off, ledger/payments/mocks down then the worker
   finishes, never credits twice, card numbers masked for the model, nothing ever declined).
 
+### Step 5: Customer screens
+- **File a dispute** (`/app/disputes/new?txn=`): transaction summary, then 3 steps: reason (plain-language
+  labels for the 5 MVP codes), details (description, optional part amount for "charged twice or the wrong
+  amount", up to 3 files), review and submit. Errors are shown next to the field; one idempotency key per
+  filing, so a retry after a network error returns the same case. A payment that can't be disputed says why
+  (and links to its open case).
+- **Track case** (`/app/disputes/[caseId]`): case number, "resolve by" date, a timeline in plain words
+  (states and posted credits, India time), outcome, what the member told us, and Withdraw with an in-page
+  confirm. Re-checks every 2 s while the case is being processed automatically, every 15 s while a person
+  works on it, and stops once it is closed.
+- **My disputes** (`/app/disputes`): Open and Closed groups with status chips (In progress, Action needed,
+  Approved, Declined, Withdrawn, Closed).
+- API: `GET /members/{id}/transactions/{txn_id}` (one transaction with its eligibility); `GET /dispute-form`
+  (form limits from config); submit takes optional `attachments` (base64); case details now include
+  `credits` and `attachments`. Times are always returned in UTC (SQLite had dropped the zone).
+- Attachments (`services/api/cases/attachments.py`): the type is detected from the file's first bytes (PDF,
+  PNG, JPEG), not the name; names are stripped of folder paths and card numbers; size and count limits from
+  `services/rules/config/disputes.yaml`; a refused file files nothing. The audit log records name, type,
+  size and SHA-256, never the file. Description length limits moved from code into the same config.
+- Migration `0004`: `attachments` table.
+- Browser tests now run against their own API (port 8001) and a fresh throwaway database (`data/e2e.db`,
+  `tests/e2e_server.py`), so filing disputes in tests never touches the demo data.
+- Tests: 19 new pytest (attachments: types, size and count limits at the edge, bad and empty files, masking;
+  description limits; form settings; single transaction; credits on a case). Playwright: file a dispute with
+  a receipt and a refused file, track it, see it in My disputes and from the transactions list, withdraw it;
+  an already-disputed payment links to its case.
+
 ## Sprint 1 (in progress)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.

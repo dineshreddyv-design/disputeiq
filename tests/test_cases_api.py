@@ -251,3 +251,200 @@ def test_decided_case_cannot_be_withdrawn(client: TestClient, db: sessionmaker) 
         s.commit()
     res = client.post(f"/members/{RAHUL}/disputes/{SEEDED_CASE}/withdraw")
     assert (res.status_code, res.json()["code"]) == (409, "CANNOT_WITHDRAW")
+
+
+# --- attachments (step 5) -----------------------------------------------------
+
+PDF = b"%PDF-1.4\n% synthetic test receipt\n"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+
+
+def b64(data: bytes) -> str:
+    import base64
+
+    return base64.b64encode(data).decode()
+
+
+def form_rules():
+    from services.rules.config_loader import dispute_form_config
+
+    return dispute_form_config()
+
+
+def test_file_with_attachments(client: TestClient, db: sessionmaker) -> None:
+    res = file(
+        client,
+        txn_id(db, "Swiggy"),
+        attachments=[
+            {"filename": "receipt.pdf", "data_base64": b64(PDF)},
+            {"filename": "C:\\Users\\me\\screen shot.png", "data_base64": b64(PNG)},
+        ],
+    )
+    assert res.status_code == 201, res.text
+    assert res.json()["attachments"] == [
+        {"filename": "receipt.pdf", "content_type": "application/pdf", "size_bytes": len(PDF)},
+        {"filename": "screen shot.png", "content_type": "image/png", "size_bytes": len(PNG)},
+    ]
+    with db() as s:
+        ev = s.scalar(
+            select(AuditEvent).where(
+                AuditEvent.case_id == res.json()["case_id"], AuditEvent.action == "CASE_SUBMITTED"
+            )
+        )
+    logged = ev.inputs["attachments"]
+    assert [a["filename"] for a in logged] == ["receipt.pdf", "screen shot.png"]
+    assert all(len(a["sha256"]) == 64 for a in logged)
+    assert "data" not in str(logged)  # the audit log keeps facts about the file, not the file
+
+
+def test_type_comes_from_the_bytes_not_the_name(client: TestClient, db: sessionmaker) -> None:
+    res = file(
+        client,
+        txn_id(db, "Swiggy"),
+        attachments=[{"filename": "photo.pdf", "data_base64": b64(JPEG)}],
+    )
+    assert res.json()["attachments"][0]["content_type"] == "image/jpeg"
+
+
+@pytest.mark.parametrize(
+    ("data", "code"),
+    [
+        (b"MZ\x90\x00 not a document", "ATTACHMENT_TYPE_NOT_ALLOWED"),  # a Windows program
+        (b"<html><script>alert(1)</script>", "ATTACHMENT_TYPE_NOT_ALLOWED"),
+        (b"", "ATTACHMENT_EMPTY"),
+    ],
+)
+def test_bad_files_are_refused(
+    client: TestClient, db: sessionmaker, data: bytes, code: str
+) -> None:
+    body = {"filename": "receipt.pdf", "data_base64": b64(data) or "="}
+    res = file(client, txn_id(db, "Swiggy"), attachments=[body])
+    assert res.status_code == 422
+    if data:
+        assert res.json()["code"] == code
+
+
+def test_unreadable_upload_is_refused(client: TestClient, db: sessionmaker) -> None:
+    res = file(
+        client, txn_id(db, "Swiggy"), attachments=[{"filename": "a.pdf", "data_base64": "@@@"}]
+    )
+    assert (res.status_code, res.json()["code"]) == (422, "ATTACHMENT_UNREADABLE")
+
+
+def test_size_limit_from_config(client: TestClient, db: sessionmaker) -> None:
+    limit = form_rules().attachments.max_bytes_per_file
+    at_limit = PDF + b"0" * (limit - len(PDF))
+    over = at_limit + b"0"
+    res = file(
+        client, txn_id(db, "Swiggy"), attachments=[{"filename": "b.pdf", "data_base64": b64(over)}]
+    )
+    assert (res.status_code, res.json()["code"]) == (422, "ATTACHMENT_TOO_LARGE")
+    ok = file(
+        client,
+        txn_id(db, "Swiggy"),
+        attachments=[{"filename": "b.pdf", "data_base64": b64(at_limit)}],
+    )
+    assert ok.status_code == 201, ok.text
+
+
+def test_file_count_limit_from_config(client: TestClient, db: sessionmaker) -> None:
+    n = form_rules().attachments.max_files
+    one = {"filename": "r.pdf", "data_base64": b64(PDF)}
+    res = file(client, txn_id(db, "Swiggy"), attachments=[one] * (n + 1))
+    assert (res.status_code, res.json()["code"]) == (422, "TOO_MANY_ATTACHMENTS")
+    assert file(client, txn_id(db, "Swiggy"), attachments=[one] * n).status_code == 201
+
+
+def test_refused_file_creates_no_case(client: TestClient, db: sessionmaker) -> None:
+    bad = {"filename": "x.pdf", "data_base64": b64(b"plain text")}
+    file(client, txn_id(db, "Swiggy"), attachments=[bad])
+    with db() as s:
+        assert s.scalars(select(Dispute)).all()[-1].case_id == SEEDED_CASE
+
+
+def test_card_numbers_in_a_filename_are_masked(client: TestClient, db: sessionmaker) -> None:
+    res = file(
+        client,
+        txn_id(db, "Swiggy"),
+        attachments=[{"filename": "statement 4111111111118812.pdf", "data_base64": b64(PDF)}],
+    )
+    assert "4111" not in res.json()["attachments"][0]["filename"]
+
+
+def test_description_limits_from_config(client: TestClient, db: sessionmaker) -> None:
+    rules = form_rules()
+    short = "x" * (rules.description_min_chars - 1)
+    long = "x" * (rules.description_max_chars + 1)
+    for text in (short, long, "   " + short + "   "):
+        res = file(client, txn_id(db, "Swiggy"), description=text)
+        assert (res.status_code, res.json()["code"]) == (422, "INVALID_DESCRIPTION")
+    exact = "x" * rules.description_min_chars
+    assert file(client, txn_id(db, "Swiggy"), description=exact).status_code == 201
+
+
+# --- form settings, single transaction, credits (step 5) ----------------------
+
+
+def test_dispute_form_settings_match_config(client: TestClient) -> None:
+    rules = form_rules()
+    body = client.get("/dispute-form").json()
+    assert body["reason_codes"] == [
+        "FAILED_TXN",
+        "CREDIT_NOT_PROCESSED",
+        "NOT_RECEIVED",
+        "DUPLICATE_OR_WRONG_AMOUNT",
+        "RECURRING_AFTER_CANCEL",
+    ]
+    assert body["description_min_chars"] == rules.description_min_chars
+    assert body["description_max_chars"] == rules.description_max_chars
+    assert body["attachments"] == rules.attachments.model_dump()
+
+
+def test_get_one_transaction(client: TestClient, db: sessionmaker) -> None:
+    body = client.get(f"/members/{RAHUL}/transactions/{txn_id(db, 'Swiggy')}").json()
+    assert body["merchant"]["name"] == "Swiggy"
+    assert body["dispute_eligibility"]["status"] == "ELIGIBLE"
+    airtel = client.get(f"/members/{RAHUL}/transactions/{txn_id(db, 'Airtel')}").json()
+    assert airtel["dispute_eligibility"]["case_id"] == SEEDED_CASE
+
+
+def test_cannot_get_someone_elses_transaction(client: TestClient, db: sessionmaker) -> None:
+    assert client.get(f"/members/2/transactions/{txn_id(db, 'Swiggy')}").status_code == 404
+
+
+def test_case_shows_its_credits(client: TestClient, db: sessionmaker) -> None:
+    from datetime import UTC, datetime
+
+    from services.api.enums import ActorType, CreditStatus, CreditType, Ledger
+    from services.api.models import Credit
+
+    case = file(client, txn_id(db, "Swiggy")).json()
+    assert case["credits"] == []
+    with db() as s:
+        d = s.scalar(select(Dispute).where(Dispute.case_id == case["case_id"]))
+        s.add(
+            Credit(
+                idempotency_key=f"{d.case_id}:INSTANT",
+                dispute_id=d.id,
+                credit_type=CreditType.INSTANT,
+                amount_paise=48600,
+                status=CreditStatus.POSTED,
+                ledger=Ledger.CBS,
+                ledger_reference="CBS-TEST",
+                requested_by_type=ActorType.RULES,
+                requested_by="rules",
+                business_date=TODAY,
+                posted_at=datetime(2026, 11, 6, 10, 0, tzinfo=UTC),
+            )
+        )
+        s.commit()
+    credits = client.get(f"/members/{RAHUL}/disputes/{case['case_id']}").json()["credits"]
+    assert credits == [
+        {
+            "credit_type": "INSTANT",
+            "amount_paise": 48600,
+            "status": "POSTED",
+            "posted_at": "2026-11-06T10:00:00Z",
+        }
+    ]

@@ -133,3 +133,30 @@ class AutomationConfig(BaseModel):
 @lru_cache
 def automation_config() -> AutomationConfig:
     return AutomationConfig.model_validate(_read("automation.yaml"))
+
+
+class AttachmentConfig(BaseModel):
+    max_files: int = Field(ge=0)
+    max_bytes_per_file: int = Field(gt=0)
+    allowed_types: list[str] = Field(min_length=1)
+
+
+class DisputeFormConfig(BaseModel):
+    description_min_chars: int = Field(ge=1)
+    description_max_chars: int = Field(ge=1)
+    attachments: AttachmentConfig
+
+
+@lru_cache
+def dispute_form_config() -> DisputeFormConfig:
+    cfg = DisputeFormConfig.model_validate(_read("disputes.yaml"))
+    if cfg.description_min_chars > cfg.description_max_chars:
+        raise ValueError("disputes.yaml: description_min_chars is above description_max_chars")
+    unknown = set(cfg.attachments.allowed_types) - KNOWN_FILE_TYPES
+    if unknown:
+        raise ValueError(f"disputes.yaml: no file-type check for {sorted(unknown)}")
+    return cfg
+
+
+# File types the server can recognise from their first bytes (services/api/cases/attachments.py).
+KNOWN_FILE_TYPES = {"application/pdf", "image/png", "image/jpeg"}

@@ -12,11 +12,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from services.api.audit import record_event
+from services.api.cases.attachments import (
+    AttachmentError,
+    CheckedFile,
+    UploadedFile,
+    check_files,
+)
 from services.api.cases.state_machine import DECIDED_STATES, can_transition, move_case
 from services.api.enums import ActorType, DisputeState, ReasonCode
-from services.api.models import AuditEvent, Dispute, Instrument, Transaction
+from services.api.models import Attachment, AuditEvent, Credit, Dispute, Instrument, Transaction
 from services.masking import mask_card_numbers
-from services.rules.config_loader import EligibilityConfig, TatConfig
+from services.rules.config_loader import DisputeFormConfig, EligibilityConfig, TatConfig
 from services.rules.eligibility import Eligibility, TxnFacts, decide_eligibility, is_active_case
 from services.rules.tat import tat_due_date
 
@@ -40,6 +46,7 @@ class SubmitRequest:
     description: str
     idempotency_key: str
     disputed_amount_paise: int | None = None  # None = the full transaction amount
+    attachments: tuple[UploadedFile, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,15 +68,18 @@ def submit_dispute(
     today: date,
     eligibility: EligibilityConfig,
     tat: TatConfig,
+    form: DisputeFormConfig,
 ) -> SubmitResult:
     """Create a case in SUBMITTED, or return the existing one for a repeated idempotency key."""
     earlier = _by_idempotency_key(session, req.idempotency_key)
     if earlier is not None:
         return SubmitResult(_same_request_or_refuse(earlier, req), created=False)
 
+    description = _checked_description(req.description, form)
     txn = _member_transaction(session, req.member_id, req.transaction_id)
     _refuse_if_not_eligible(session, txn, today, eligibility)
     amount = _disputed_amount(req.disputed_amount_paise, txn.amount_paise)
+    files = _checked_files(req.attachments, form)
 
     dispute = Dispute(
         case_id=_next_case_id(session, today.year),
@@ -80,10 +90,11 @@ def submit_dispute(
         tat_due_date=tat_due_date(req.reason_code, txn.instrument.type, today, tat),
         submitted_on=today,
         disputed_amount_paise=amount,
-        customer_description=mask_card_numbers(req.description.strip()),
+        customer_description=mask_card_numbers(description),
         idempotency_key=req.idempotency_key,
     )
     session.add(dispute)
+    dispute.attachments = [_attachment(f) for f in files]
     record_event(
         session,
         case_id=dispute.case_id,
@@ -95,6 +106,7 @@ def submit_dispute(
             "reason_code": req.reason_code.value,
             "disputed_amount_paise": amount,
             "description": dispute.customer_description,
+            "attachments": [f.audit_summary() for f in files],
         },
         outputs={
             "state": DisputeState.SUBMITTED.value,
@@ -112,6 +124,35 @@ def submit_dispute(
             raise
         return SubmitResult(_same_request_or_refuse(earlier, req), created=False)
     return SubmitResult(dispute, created=True)
+
+
+def _checked_description(text: str, form: DisputeFormConfig) -> str:
+    cleaned = text.strip()
+    if not form.description_min_chars <= len(cleaned) <= form.description_max_chars:
+        raise CaseError(
+            "INVALID_DESCRIPTION",
+            f"Please describe what happened in {form.description_min_chars} to "
+            f"{form.description_max_chars} characters.",
+            status=422,
+        )
+    return cleaned
+
+
+def _checked_files(files: tuple[UploadedFile, ...], form: DisputeFormConfig) -> list[CheckedFile]:
+    try:
+        return check_files(list(files), form.attachments)
+    except AttachmentError as exc:
+        raise CaseError(exc.code, exc.message, status=422) from None
+
+
+def _attachment(f: CheckedFile) -> Attachment:
+    return Attachment(
+        filename=mask_card_numbers(f.filename),
+        content_type=f.content_type,
+        size_bytes=f.size_bytes,
+        sha256=f.sha256,
+        data=f.data,
+    )
 
 
 def _by_idempotency_key(session: Session, key: str) -> Dispute | None:
@@ -229,6 +270,12 @@ def state_history(session: Session, case_id: str) -> list[AuditEvent]:
             )
             .order_by(AuditEvent.created_at, AuditEvent.id)
         )
+    )
+
+
+def case_credits(session: Session, dispute: Dispute) -> list[Credit]:
+    return list(
+        session.scalars(select(Credit).where(Credit.dispute_id == dispute.id).order_by(Credit.id))
     )
 
 

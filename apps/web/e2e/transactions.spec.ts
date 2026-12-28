@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
-test("transactions list: filter to UPI and start a dispute", async ({ page }) => {
+test("transactions list: filter to UPI and open the dispute form", async ({ page }) => {
   await page.goto("/app/transactions");
   await expect(page.getByRole("heading", { name: "Transactions" })).toBeVisible();
 
@@ -25,11 +25,12 @@ test("transactions list: filter to UPI and start a dispute", async ({ page }) =>
   await expect(rows.filter({ hasText: /Credit ••|Debit ••/ })).toHaveCount(0);
   await expect(rows.filter({ hasText: "· UPI" })).toHaveCount(await rows.count());
 
-  // Tap Dispute on an eligible row and land on the placeholder.
+  // Tap Dispute on an eligible row and land on the dispute form for that payment.
   const firstRow = rows.first();
   const txnId = await firstRow.getAttribute("data-txn-id");
   await firstRow.getByRole("link", { name: /^Dispute Swiggy/ }).click();
   await expect(page).toHaveURL(new RegExp(`/app/disputes/new\\?txn=${txnId}$`));
   await expect(page.getByRole("heading", { name: "File a dispute" })).toBeVisible();
-  await expect(page.getByTestId("dispute-txn-id")).toHaveText(String(txnId));
+  await expect(page.getByTestId("txn-summary")).toContainText("Swiggy");
+  await expect(page.getByTestId("txn-summary")).toContainText("₹486.00");
 });
