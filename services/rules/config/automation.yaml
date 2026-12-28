@@ -1,0 +1,19 @@
+# Automatic resolution (Sprint 2 step 4). Shown read-only on the ops dashboard.
+
+# The switch. false = every new case goes to the human queue: no AI, no automatic credits.
+auto_resolution: true
+
+# Which member reason codes each classifier category agrees with. If the classifier's category
+# does not list the member's chosen reason, the case goes to a human (conflicting evidence).
+# FRAUD is out of MVP scope: it always goes to two humans (suspected fraud, Tier 3).
+# RECURRING_AFTER_CANCEL has no classifier category yet, so those cases always go to a human.
+category_agrees_with:
+  FAILED_UPI: [FAILED_TXN]
+  DUPLICATE_CHARGE: [DUPLICATE_OR_WRONG_AMOUNT]
+  GOODS_NOT_RECEIVED: [NOT_RECEIVED]
+  REFUND_NOT_RECEIVED: [CREDIT_NOT_PROCESSED]
+  FRAUD: []
+
+# The background worker: how often it looks for new cases, and how many it takes per round.
+worker_poll_seconds: 5
+worker_batch_size: 10

@@ -1,0 +1,13 @@
+# The "File a dispute" form (Sprint 2 step 5). The API enforces these; the app reads them from
+# GET /dispute-form so its own checks always match.
+
+# The member's own words about what happened.
+description_min_chars: 10
+description_max_chars: 1000
+
+# Optional supporting files (receipts, screenshots, emails). The server checks the real file type
+# from its first bytes, not the name or what the browser says.
+attachments:
+  max_files: 3
+  max_bytes_per_file: 5242880 # 5 MB
+  allowed_types: [application/pdf, image/png, image/jpeg]
