@@ -1,6 +1,6 @@
 # Changelog
 
-## Sprint 2 (in progress)
+## Sprint 2 (complete)
 ### Prep: first AI step
 - `services/agent/classify.py`: classifies one dispute (FRAUD, DUPLICATE_CHARGE, GOODS_NOT_RECEIVED,
   REFUND_NOT_RECEIVED, FAILED_UPI) with confidence and a one-line reason. Calls Claude through `claude -p`
@@ -158,7 +158,16 @@
   merchant guard). Playwright: ₹99 auto-credit; ₹30,000 case approved by an analyst and seen by the
   customer; Tier 3 maker-checker; ask the customer, reply, decline with reason; ops dashboard and sign-in.
 
-## Sprint 1 (in progress)
+### Step 7: Tests and docs
+- The two end-to-end browser flows from the sprint plan pass on the throwaway test stack: a ₹99 dispute
+  credited automatically, and a ₹30,000 dispute decided by an analyst with the credit shown back to the
+  customer. Plus maker-checker, ask-the-customer and ops dashboard flows (8 Playwright tests in all).
+- `.\scripts\test.ps1`: 504 pytest + 8 Playwright, all passing.
+- README: Sprint 2 screens, a 5-minute demo script, the remaining placeholders and what is not in Sprint 2.
+- `up.ps1` now points to the demo sign-in page (http://localhost:3000).
+- Decision recorded: the placeholder repeat-disputer rule stays as it is until the PRD value arrives.
+
+## Sprint 1 (complete)
 ### Step 1: Repo scaffold
 - Monorepo layout: `apps/web`, `services/{api,rules,payments,agent,mocks}`, `data/seed`, `tests`, `scripts`.
 - One Python 3.12 virtual environment at the repo root (`.venv`); all Python code installs as one package.

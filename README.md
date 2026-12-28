@@ -62,7 +62,7 @@ scripts             PowerShell scripts
 
 The demo pins "today" to 6 Nov 2026 (`DEMO_TODAY` in `.env`) so the list looks like the mockup.
 
-## Sprint 2 so far
+## What works (Sprint 2)
 ### Customer screens
 - **File a dispute** (`/app/disputes/new?txn=`, from a row's **Dispute** button): pick a reason in plain words,
   describe what happened, optionally dispute only part of a wrong amount, attach up to 3 receipts or
@@ -114,5 +114,29 @@ Staff names, decline reasons and message templates live in `services/rules/confi
   the tier: ₹100-or-less cases that pass every check are credited instantly; Tier 1 cases are approved by
   the agent only when the bank systems back the member up; everything else goes to the analyst queue.
   Switch it off in `services/rules/config/automation.yaml`. Demo: file Rahul's ₹99 Zepto payment (failed UPI).
+
+### Demo script (about 5 minutes)
+1. `.\scripts\up.ps1`, open http://localhost:3000 and pick **Customer**.
+2. Dispute **Zepto ₹99** (failed UPI): reason "Payment failed but money was taken". Watch it credit itself.
+3. Dispute **Croma ₹30,000** (didn't receive it). It goes to the analyst queue (Tier 2).
+4. Back on http://localhost:3000, pick **Analyst**, open the Croma case and approve it. As the customer,
+   Track case now shows the ₹30,000 credit.
+5. Pick **Ops** to see the numbers move.
+
+Note: the repeat-disputer rule is still a placeholder (3 earlier disputes in 90 days moves later cases to
+Tier 3, two analysts). Rahul reaches it by his 4th dispute in a demo, which shows the maker-checker flow:
+propose as **Analyst**, confirm as **Second analyst**.
+
+To start the demo from scratch: `.\scripts\down.ps1`, delete `data\disputeiq.db`, then
+`.\scripts\seed.ps1` and `.\scripts\up.ps1`.
+
+### Still placeholders (waiting for PRD values)
+- Dispute windows in `services/rules/config/eligibility.yaml` (cards 120 days, UPI 30).
+- Due dates for every reason except failed transactions in `services/rules/config/tat.yaml`.
+- The repeat-disputer definition in `services/rules/config/tiers.yaml`.
+
+### Not in Sprint 2
+Merchant contact (not-received and recurring-after-cancel cases go to a human), the hourly TAT job and
+late-case compensation, the 60 labelled historical cases for agent evals, real login.
 
 See `docs/CHANGELOG.md` for details.
