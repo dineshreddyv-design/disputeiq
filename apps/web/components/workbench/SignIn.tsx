@@ -28,6 +28,14 @@ function choices(staff: StaffOption[]): Choice[] {
       persona: { kind: "customer" },
       href: "/app/transactions",
     },
+    {
+      key: "customer-2",
+      title: "Second customer",
+      who: "Priya S.",
+      what: "Two disputes the bank resolved late, with compensation",
+      persona: { kind: "customer", memberId: 2 },
+      href: "/app/disputes",
+    },
   ];
   analysts.slice(0, 2).forEach((a, i) =>
     list.push({
@@ -72,7 +80,13 @@ export function SignIn() {
   }, []);
 
   const currentKey =
-    current?.kind === "staff" ? current.id : current?.kind === "customer" ? "customer" : null;
+    current?.kind === "staff"
+      ? current.id
+      : current?.kind === "customer"
+        ? current.memberId === 2
+          ? "customer-2"
+          : "customer"
+        : null;
 
   return (
     <main className="mx-auto min-h-dvh max-w-3xl px-4 py-10">

@@ -52,11 +52,13 @@ def counts(session: Session) -> dict[str, int]:
 
 
 def main() -> None:
+    from data.seed.demo_late_cases import load_late_cases
     from services.api.db import SessionLocal
 
     with SessionLocal() as session:
         for table, n in load(session).items():
             print(f"  {table:<14}{n:>5}")
+        print(f"  late demo cases added: {load_late_cases(session)}")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Each run starts from a fresh copy of the seed data in data/e2e.db and starts, on test-only ports:
 - the API (8001), which the browser talks to,
 - payments (8201) and the mock bank systems (8101),
+- the hourly deadline check, running every second, on two seeded late cases,
 - the background worker, with a scripted stand-in for the Claude classifier (no model calls),
 so browser tests can file disputes, watch them resolve and decide them as an analyst without
 touching the demo database (data/disputeiq.db). Every run sees the same rows.
@@ -68,7 +69,8 @@ def _worker() -> None:
     from services.agent.worker import run_once
     from services.api.db import SessionLocal
     from services.payments.client import HttpPaymentsClient
-    from services.rules.config_loader import automation_config, tier_config
+    from services.rules.config_loader import automation_config, compensation_config, tier_config
+    from services.scheduler import tat_job
     from services.settings import get_settings
 
     with (
@@ -90,6 +92,8 @@ def _worker() -> None:
             try:
                 for case_id, state in run_once(SessionLocal, make_deps).items():
                     log.warning("worker: %s -> %s", case_id, state)
+                tat_job.run_once(SessionLocal, HttpPaymentsClient(payments), get_settings().today(),
+                                 compensation_config(), automatic=True)  # fmt: skip
             except Exception:  # noqa: BLE001 - keep the test worker alive
                 log.exception("worker round failed")
             time.sleep(WORKER_POLL_SECONDS)
@@ -122,6 +126,7 @@ def main() -> None:
 
     from sqlalchemy.orm import sessionmaker
 
+    from data.seed.demo_late_cases import load_late_cases
     from data.seed.load import load
     from services.api.db import make_engine
     from tests.conftest import run_alembic
@@ -130,6 +135,7 @@ def main() -> None:
     run_alembic(engine, "upgrade", "head")
     with sessionmaker(bind=engine)() as session:
         load(session)
+        load_late_cases(session)
     engine.dispose()
     print(f"e2e database ready: {E2E_DB}", file=sys.stderr)
 

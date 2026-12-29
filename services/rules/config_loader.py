@@ -124,6 +124,35 @@ def tier_config() -> TierConfig:
     return cfg
 
 
+class CompensationConfig(BaseModel):
+    per_day_inr: int = Field(gt=0)
+    reason_codes: list[ReasonCode] = Field(min_length=1)
+    max_auto_per_case_inr: int = Field(gt=0)
+    daily_budget_inr: int = Field(gt=0)
+    check_every_minutes: int = Field(ge=1)
+    retry_after_failure_minutes: int = Field(ge=1)
+
+    @property
+    def per_day_paise(self) -> int:
+        return _paise(self.per_day_inr)
+
+    @property
+    def max_auto_per_case_paise(self) -> int:
+        return _paise(self.max_auto_per_case_inr)
+
+    @property
+    def daily_budget_paise(self) -> int:
+        return _paise(self.daily_budget_inr)
+
+
+@lru_cache
+def compensation_config() -> CompensationConfig:
+    cfg = CompensationConfig.model_validate(_read("compensation.yaml"))
+    if cfg.max_auto_per_case_inr > cfg.daily_budget_inr:
+        raise ValueError("compensation.yaml: one case may not exceed the daily budget")
+    return cfg
+
+
 class AutomationConfig(BaseModel):
     auto_resolution: bool
     category_agrees_with: dict[str, list[ReasonCode]]

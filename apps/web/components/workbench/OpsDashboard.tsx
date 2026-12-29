@@ -110,6 +110,27 @@ export function OpsDashboard() {
           </p>
         </Panel>
 
+        <Panel title="Late-case compensation today">
+          <p className="font-display text-2xl font-semibold tabular-nums">
+            {formatPaise(s.compensation_auto_used_today_paise)}
+            <span className="text-base font-normal text-muted">
+              {" "}
+              of {formatPaise(s.compensation_daily_budget_paise)} paid automatically
+            </span>
+          </p>
+          <p className="mt-2 text-sm text-muted">
+            {formatPaise(s.compensation_paid_today_paise)} paid in total, including amounts an
+            analyst approved
+          </p>
+          <Link
+            href="/review?view=compensation"
+            data-testid="compensation-to-approve"
+            className="mt-2 inline-flex min-h-11 items-center font-medium text-primary hover:underline"
+          >
+            {s.compensation_to_approve} waiting for an analyst
+          </Link>
+        </Panel>
+
         <Panel title="Merchant guard">
           <p className="text-sm text-muted">
             Auto-credit pauses for a merchant with more than {s.merchant_guard_limit} disputes in a

@@ -186,6 +186,7 @@ export function CaseTracker() {
       <ReplyBox c={c} onReplied={(next) => setState({ kind: "ready", c: next })} />
 
       <Outcome c={c} />
+      <LateNotice c={c} />
 
       <section
         aria-label="Progress"
@@ -287,6 +288,34 @@ export function CaseTracker() {
         </section>
       )}
     </>
+  );
+}
+
+/** Says plainly when the bank is late, and what the member gets for it. */
+function LateNotice({ c }: { c: CaseDetail }) {
+  const comp = c.compensation;
+  if (!c.overdue && !comp) return null;
+  const days = comp ? `${comp.late_days} day${comp.late_days === 1 ? "" : "s"}` : "";
+  const amount = comp ? formatPaise(comp.amount_paise) : "";
+  const text = !comp
+    ? "We're sorry. We're still working on your case."
+    : comp.status === "ACCRUING"
+      ? `We're sorry. Your case is ${days} late. If we approve it, you'll also get compensation: ${amount} so far. You don't need to ask.`
+      : comp.status === "ON_ITS_WAY"
+        ? `We resolved your case ${days} late. ${amount} compensation is on its way. You don't need to do anything.`
+        : `We resolved your case ${days} late, so we also credited ${amount} compensation.`;
+  return (
+    <section
+      data-testid="late-notice"
+      className={`mx-4 mt-4 rounded-[var(--radius-card)] border p-4 ${
+        c.overdue ? "border-warning bg-warning-tint" : "border-line bg-card"
+      }`}
+    >
+      <p className={`font-semibold ${c.overdue ? "text-warning" : ""}`}>
+        {c.overdue ? "This is taking longer than we promised" : "Compensation for the delay"}
+      </p>
+      <p className="mt-1 text-sm">{text}</p>
+    </section>
   );
 }
 

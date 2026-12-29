@@ -4,7 +4,8 @@
    If it is still PENDING (an earlier try lost the ledger's answer), finish posting it.
 2. Gather fresh facts and run the credit rules (services/rules/credits.py). Any blocker: refuse,
    post nothing, audit the reasons.
-3. Save the credit as PENDING and, for an instant credit, take the daily budget, in one
+3. Save the credit as PENDING and, for automatic money (an instant credit, or late-case
+   compensation asked for by the deadline job), take that day's budget, in one
    transaction. The unique key means a racing duplicate fails here and is treated as a retry.
 4. Post to the mock ledger with the same key, then mark the credit POSTED. If the ledger does not
    answer, the credit stays PENDING and a retry completes it: the ledger also refuses a key twice.
@@ -22,12 +23,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from services.api.audit import record_event
+from services.api.cases.compensation import compensation_due_paise, given_on_another_case
 from services.api.cases.facts import recommendation_on_record, triage_facts
 from services.api.enums import ActorType, CreditStatus, CreditType
 from services.api.locks import lock_member
 from services.api.models import AutoCreditBudgetDay, Credit, Dispute, Instrument, Transaction
 from services.payments.ledger_client import LedgerClient, LedgerError, ledger_for
-from services.rules.config_loader import TierConfig
+from services.rules.config_loader import CompensationConfig, TierConfig
 from services.rules.credits import CreditFacts, credit_blockers
 from services.rules.tiering import AgentRecommendation
 
@@ -79,9 +81,10 @@ def request_credit(
     today: date,
     config: TierConfig,
     ledger: LedgerClient,
+    compensation: CompensationConfig | None = None,
 ) -> CreditResult:
     key = credit_key(req.case_id, req.credit_type)
-    if req.credit_type is CreditType.INSTANT:
+    if _takes_budget(req):
         _ensure_budget_row(session, today)
 
     member_id = session.scalar(select(Dispute.member_id).where(Dispute.case_id == req.case_id))
@@ -95,30 +98,40 @@ def request_credit(
 
     existing = _credit_by_key(session, key)
     if existing is not None:
-        return _resume(session, req, dispute, existing, ledger)
+        return _resume(session, req, dispute, existing, ledger, today)
 
-    reasons = credit_blockers(_facts(session, req, dispute, today), config)
+    reasons = credit_blockers(
+        _facts(session, req, dispute, today, compensation), config, compensation
+    )
     if reasons:
         return _refuse(session, req, key, reasons)
 
     try:
-        credit = _start(session, req, dispute, key, today, config)
+        credit = _start(session, req, dispute, key, today, config, compensation)
     except _BudgetExhaustedError:
         session.rollback()
-        return _refuse(session, req, key, ("TIER0_DAILY_BUDGET_EXHAUSTED",))
+        instant = req.credit_type is CreditType.INSTANT
+        reason = "TIER0" if instant else "COMPENSATION"
+        return _refuse(session, req, key, (f"{reason}_DAILY_BUDGET_EXHAUSTED",))
     except IntegrityError:  # a duplicate request won the race: treat this one as its retry
         session.rollback()
         existing = _credit_by_key(session, key)
         if existing is None:
             raise
-        return _resume(session, req, dispute, existing, ledger)
-    return _post(session, dispute, credit, ledger, replayed=False)
+        return _resume(session, req, dispute, existing, ledger, today)
+    return _post(session, dispute, credit, ledger, today, replayed=False)
 
 
 # --- facts and checks ---------------------------------------------------------
 
 
-def _facts(session: Session, req: CreditRequest, dispute: Dispute, today: date) -> CreditFacts:
+def _facts(
+    session: Session,
+    req: CreditRequest,
+    dispute: Dispute,
+    today: date,
+    compensation: CompensationConfig | None,
+) -> CreditFacts:
     approvers = req.approvers
     if req.requested_by_type is ActorType.HUMAN:
         approvers = (req.requested_by, *req.approvers)
@@ -139,16 +152,24 @@ def _facts(session: Session, req: CreditRequest, dispute: Dispute, today: date) 
             else None
         ),
         approvers=approvers,
+        compensation_due_paise=(
+            compensation_due_paise(session, dispute, compensation) if compensation else 0
+        ),
+        compensation_already_given=given_on_another_case(session, dispute),
     )
 
 
 def _credited_or_pending(session: Session, dispute: Dispute) -> int:
-    """Credits on every dispute about the same payment (posted or in flight), not just this case,
-    so filing again after a withdrawal can never pay the same payment twice."""
+    """Refunds on every dispute about the same payment (posted or in flight), not just this case,
+    so filing again after a withdrawal can never pay the same payment twice. Late-case compensation
+    comes on top of the refund, so it is not counted."""
     total = session.scalar(
         select(func.sum(Credit.amount_paise))
         .join(Dispute, Credit.dispute_id == Dispute.id)
-        .where(Dispute.transaction_id == dispute.transaction_id)
+        .where(
+            Dispute.transaction_id == dispute.transaction_id,
+            Credit.credit_type != CreditType.TAT_COMPENSATION,
+        )
     )
     return int(total or 0)
 
@@ -158,6 +179,13 @@ def _credit_by_key(session: Session, key: str) -> Credit | None:
 
 
 # --- daily budget -------------------------------------------------------------
+
+
+def _takes_budget(req: CreditRequest) -> bool:
+    """Money nobody approved by hand: instant credits, and compensation the job asks for."""
+    if req.credit_type is CreditType.TAT_COMPENSATION:
+        return req.requested_by_type is not ActorType.HUMAN
+    return req.credit_type is CreditType.INSTANT
 
 
 def _ensure_budget_row(session: Session, day: date) -> None:
@@ -171,15 +199,23 @@ def _ensure_budget_row(session: Session, day: date) -> None:
         session.rollback()
 
 
-def _take_budget(session: Session, day: date, amount: int, limit: int) -> None:
-    """Add `amount` to today's total only if it stays within the limit (one atomic UPDATE)."""
+def _take_budget(
+    session: Session, credit_type: CreditType, day: date, amount: int, limit: int
+) -> None:
+    """Add `amount` to today's total only if it stays within the limit (one atomic UPDATE).
+    Compensation and instant credits each have their own total."""
+    used = (
+        AutoCreditBudgetDay.compensation_used_paise
+        if credit_type is CreditType.TAT_COMPENSATION
+        else AutoCreditBudgetDay.used_paise
+    )
     result = session.execute(
         update(AutoCreditBudgetDay)
         .where(
             AutoCreditBudgetDay.day == day,
-            AutoCreditBudgetDay.used_paise + amount <= limit,
+            used + amount <= limit,
         )
-        .values(used_paise=AutoCreditBudgetDay.used_paise + amount)
+        .values({used: used + amount})
         .execution_options(synchronize_session=False)
     )
     if result.rowcount != 1:
@@ -196,6 +232,7 @@ def _start(
     key: str,
     today: date,
     config: TierConfig,
+    compensation: CompensationConfig | None,
 ) -> Credit:
     instrument_type = session.scalar(
         select(Instrument.type)
@@ -214,8 +251,11 @@ def _start(
         business_date=today,
     )
     session.add(credit)
-    if req.credit_type is CreditType.INSTANT:
-        _take_budget(session, today, req.amount_paise, config.tier0.daily_budget_paise)
+    if _takes_budget(req):
+        limit = config.tier0.daily_budget_paise
+        if req.credit_type is CreditType.TAT_COMPENSATION:
+            limit = compensation.daily_budget_paise if compensation else 0
+        _take_budget(session, req.credit_type, today, req.amount_paise, limit)
     _audit(session, req, "CREDIT_REQUESTED", inputs=_request_inputs(req, key))
     session.commit()
     return credit
@@ -227,6 +267,7 @@ def _resume(
     dispute: Dispute,
     credit: Credit,
     ledger: LedgerClient,
+    today: date,
 ) -> CreditResult:
     if credit.amount_paise != req.amount_paise:
         return _refuse(session, req, credit.idempotency_key, ("IDEMPOTENCY_KEY_REUSED",))
@@ -241,11 +282,17 @@ def _resume(
     session.commit()
     if credit.status is CreditStatus.POSTED:
         return _result(credit, dispute, Outcome.POSTED, replayed=True)
-    return _post(session, dispute, credit, ledger, replayed=True)
+    return _post(session, dispute, credit, ledger, today, replayed=True)
 
 
 def _post(
-    session: Session, dispute: Dispute, credit: Credit, ledger: LedgerClient, *, replayed: bool
+    session: Session,
+    dispute: Dispute,
+    credit: Credit,
+    ledger: LedgerClient,
+    today: date,
+    *,
+    replayed: bool,
 ) -> CreditResult:
     try:
         posting = ledger.post_credit(
@@ -263,7 +310,9 @@ def _post(
     credit.status = CreditStatus.POSTED
     credit.ledger_reference = posting.reference
     credit.posted_at = datetime.now(UTC)
-    dispute.credited_amount_paise += credit.amount_paise
+    credit.posted_on = today
+    if credit.credit_type is not CreditType.TAT_COMPENSATION:  # the refund only, not extras
+        dispute.credited_amount_paise += credit.amount_paise
     _system_event(
         session,
         dispute,

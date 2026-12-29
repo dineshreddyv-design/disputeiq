@@ -110,6 +110,12 @@ export interface ReviewCase {
     info_requests_left: number;
     blocked_reason: string | null;
   };
+  compensation: {
+    status: "ACCRUING" | "DUE" | "NEEDS_ANALYST" | "POSTING" | "PAID";
+    late_days: number;
+    amount_paise: number;
+    can_approve: boolean;
+  } | null;
 }
 
 export interface DecisionResult {
@@ -135,6 +141,10 @@ export interface OpsSummary {
   paused_merchants: { merchant_name: string; disputes_today: number }[];
   merchant_guard_limit: number;
   auto_resolution_on: boolean;
+  compensation_auto_used_today_paise: number;
+  compensation_daily_budget_paise: number;
+  compensation_paid_today_paise: number;
+  compensation_to_approve: number;
 }
 
 async function staffRequest<T>(
@@ -199,6 +209,13 @@ export const requestInfo = (id: string, templateId: string) =>
     `${casePath(id)}/request-info`,
     json({ template_id: templateId }),
     "send the message",
+  );
+
+export const approveCompensation = (id: string) =>
+  staffRequest<DecisionResult>(
+    `${casePath(id)}/approve-compensation`,
+    { method: "POST" },
+    "approve the compensation",
   );
 
 export const fetchOpsSummary = (signal?: AbortSignal) =>

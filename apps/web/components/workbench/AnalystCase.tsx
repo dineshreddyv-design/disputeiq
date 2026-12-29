@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { CompensationPanel } from "@/components/workbench/CompensationPanel";
 import { DecisionPanel } from "@/components/workbench/DecisionPanel";
 import { OverdueFlag, StateBadge, TierBadge } from "@/components/workbench/StateBadge";
 import { REASONS } from "@/lib/disputes";
@@ -151,6 +152,10 @@ export function AnalystCase() {
             c={c}
             options={options}
             staffName={staffName}
+            onChange={(next) => setState({ kind: "ready", c: next, options })}
+          />
+          <CompensationPanel
+            c={c}
             onChange={(next) => setState({ kind: "ready", c: next, options })}
           />
           {c.credits.length > 0 && (

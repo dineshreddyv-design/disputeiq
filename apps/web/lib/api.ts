@@ -1,7 +1,6 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { currentMemberId } from "@/lib/staff";
 
-/** No sign-in this sprint: the demo member is Rahul M. */
-export const DEMO_MEMBER_ID = Number(process.env.NEXT_PUBLIC_DEMO_MEMBER_ID ?? 1);
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export type InstrumentType = "CREDIT_CARD" | "DEBIT_CARD" | "UPI";
 export type EligibilityStatus =
@@ -47,7 +46,7 @@ export async function fetchTransactions(
   if (query.q) params.set("q", query.q);
   if (query.cursor) params.set("cursor", query.cursor);
   params.set("limit", String(query.limit ?? 20));
-  const res = await fetch(`${API_URL}/members/${DEMO_MEMBER_ID}/transactions?${params}`, {
+  const res = await fetch(`${API_URL}/members/${currentMemberId()}/transactions?${params}`, {
     signal,
     cache: "no-store",
   });
@@ -114,6 +113,14 @@ export interface CaseDetail extends CaseSummary {
   info_request: { title: string; message: string; requested_at: string } | null;
   /** Why it was declined, in the member's words. */
   decline_reason: string | null;
+  /** Still open after the resolve-by date. */
+  overdue: boolean;
+  /** Late-case compensation, on top of the refund. */
+  compensation: {
+    status: "ACCRUING" | "ON_ITS_WAY" | "PAID";
+    late_days: number;
+    amount_paise: number;
+  } | null;
 }
 
 export interface DisputeFormRules {
@@ -159,7 +166,7 @@ async function request<T>(path: string, init?: RequestInit, what = "load this"):
   throw new ApiError(`Could not ${what} (${res.status})`, res.status);
 }
 
-const member = () => `/members/${DEMO_MEMBER_ID}`;
+const member = () => `/members/${currentMemberId()}`;
 
 export const fetchTransaction = (id: number, signal?: AbortSignal) =>
   request<Transaction>(`${member()}/transactions/${id}`, { signal }, "load the transaction");

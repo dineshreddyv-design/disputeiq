@@ -7,12 +7,12 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-import httpx
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from services.api.cases.compensation import CompensationStatus, compensation_view
 from services.api.cases.facts import auto_credit_used_on
 from services.api.cases.service import CaseError, case_credits
 from services.api.db import get_session
@@ -29,6 +29,7 @@ from services.api.enums import (
 from services.api.models import (
     Attachment,
     AuditEvent,
+    AutoCreditBudgetDay,
     Credit,
     DecisionProposal,
     Dispute,
@@ -40,13 +41,17 @@ from services.api.review import service
 from services.api.review.service import QueueFilter
 from services.api.staff import current_analyst, current_staff, get_review_config
 from services.api.transactions import get_today
+from services.http import service_client
 from services.payments.client import HttpPaymentsClient, PaymentsClient
 from services.rules.config_loader import (
     AutomationConfig,
+    CompensationConfig,
     ReviewConfig,
     StaffMember,
+    StaffRole,
     TierConfig,
     automation_config,
+    compensation_config,
     tier_config,
 )
 from services.rules.tiering import merchant_paused
@@ -65,8 +70,12 @@ def get_automation_config() -> AutomationConfig:
     return automation_config()
 
 
+def get_compensation_config() -> CompensationConfig:
+    return compensation_config()
+
+
 def get_payments() -> Iterator[PaymentsClient]:
-    with httpx.Client(base_url=get_settings().payments_url, timeout=15.0) as http:
+    with service_client(get_settings().payments_url, 15.0) as http:
         yield HttpPaymentsClient(http)
 
 
@@ -76,6 +85,8 @@ Staff = Annotated[StaffMember, Depends(current_staff)]
 Analyst = Annotated[StaffMember, Depends(current_analyst)]
 Tiers = Annotated[TierConfig, Depends(get_tier_config)]
 Review = Annotated[ReviewConfig, Depends(get_review_config)]
+Automation = Annotated[AutomationConfig, Depends(get_automation_config)]
+Compensation = Annotated[CompensationConfig, Depends(get_compensation_config)]
 Payments = Annotated[PaymentsClient, Depends(get_payments)]
 
 
@@ -157,15 +168,23 @@ def case_queue(
     session: Db,
     today: Today,
     _staff: Staff,
+    automation: Automation,
+    compensation: Compensation,
     state: Annotated[DisputeState | None, Query()] = None,
     open_only: Annotated[bool, Query()] = False,
     tier: Annotated[int | None, Query(ge=0, le=3)] = None,
     reason_code: Annotated[ReasonCode | None, Query()] = None,
     instrument: Annotated[InstrumentType | None, Query()] = None,
     due: Annotated[Literal["overdue", "soon"] | None, Query()] = None,
+    compensation_waiting: Annotated[bool, Query()] = False,
 ) -> QueueOut:
     f = QueueFilter(state, open_only, tier, reason_code, instrument, due)
     disputes = service.queue(session, f, today)
+    if compensation_waiting:
+        waiting = service.compensation_to_approve(
+            session, today, compensation, automatic=automation.auto_resolution
+        )
+        disputes = [d for d in disputes if d.id in waiting]
     proposals = service.proposals_for(session, [d.id for d in disputes])
     names = service.member_names(session, {d.member_id for d in disputes})
     items = [
@@ -259,6 +278,13 @@ class ActionsOut(BaseModel):
     blocked_reason: str | None
 
 
+class CompensationOut(BaseModel):
+    status: CompensationStatus
+    late_days: int
+    amount_paise: int
+    can_approve: bool  # this staff member, now
+
+
 class ReviewCaseOut(BaseModel):
     case_id: str
     state: DisputeState
@@ -280,6 +306,7 @@ class ReviewCaseOut(BaseModel):
     audit: list[AuditEventOut]  # everything, oldest first
     proposal: ProposalOut | None
     actions: ActionsOut
+    compensation: CompensationOut | None
 
 
 _RULE_ACTIONS = ("TIER_DECIDED", "ROUTED_TO_HUMAN", "CREDIT_REFUSED")
@@ -391,6 +418,28 @@ def _case_out(
             else None
         ),
         actions=ActionsOut(**actions.__dict__),
+        compensation=_compensation_out(session, d, staff, today),
+    )
+
+
+def _compensation_out(
+    session: Session, d: Dispute, staff: StaffMember, today: date
+) -> CompensationOut | None:
+    view = compensation_view(
+        session,
+        d,
+        today,
+        get_compensation_config(),
+        automatic=get_automation_config().auto_resolution,
+    )
+    if view is None:
+        return None
+    return CompensationOut(
+        status=view.status,
+        late_days=view.late_days,
+        amount_paise=view.amount_paise,
+        can_approve=staff.role is StaffRole.ANALYST
+        and view.status is CompensationStatus.NEEDS_ANALYST,
     )
 
 
@@ -551,6 +600,31 @@ def request_info(
     )
 
 
+@router.post("/review/cases/{case_id}/approve-compensation", response_model=DecisionOut)
+def approve_compensation(
+    case_id: str,
+    session: Db,
+    today: Today,
+    staff: Analyst,
+    tiers: Tiers,
+    review: Review,
+    automation: Automation,
+    compensation: Compensation,
+    payments: Payments,
+) -> DecisionOut:
+    """Approve late-case compensation that is above the automatic limit."""
+    result = service.approve_compensation(
+        session,
+        case_id,
+        staff,
+        today=today,
+        config=compensation,
+        automatic=automation.auto_resolution,
+        payments=payments,
+    )
+    return _after(session, case_id, staff, today, tiers, review, result.outcome, result.message)
+
+
 # --- ops dashboard --------------------------------------------------------------
 
 
@@ -576,6 +650,10 @@ class OpsSummaryOut(BaseModel):
     paused_merchants: list[PausedMerchantOut]
     merchant_guard_limit: int
     auto_resolution_on: bool
+    compensation_auto_used_today_paise: int
+    compensation_daily_budget_paise: int
+    compensation_paid_today_paise: int  # automatic and analyst-approved
+    compensation_to_approve: int
 
 
 @router.get("/ops/summary", response_model=OpsSummaryOut)
@@ -584,7 +662,8 @@ def ops_summary(
     today: Today,
     _staff: Staff,
     tiers: Tiers,
-    automation: Annotated[AutomationConfig, Depends(get_automation_config)],
+    automation: Automation,
+    compensation: Compensation,
 ) -> OpsSummaryOut:
     by_state = {s.value: 0 for s in DisputeState}
     for state, n in session.execute(
@@ -631,6 +710,26 @@ def ops_summary(
         paused_merchants=_paused_merchants(session, today, tiers),
         merchant_guard_limit=tiers.merchant_guard.max_disputes_per_day,
         auto_resolution_on=automation.auto_resolution,
+        compensation_auto_used_today_paise=session.scalar(
+            select(AutoCreditBudgetDay.compensation_used_paise).where(
+                AutoCreditBudgetDay.day == today
+            )
+        )
+        or 0,
+        compensation_daily_budget_paise=compensation.daily_budget_paise,
+        compensation_paid_today_paise=session.scalar(
+            select(func.sum(Credit.amount_paise)).where(
+                Credit.posted_on == today,
+                Credit.credit_type == CreditType.TAT_COMPENSATION,
+                Credit.status == CreditStatus.POSTED,
+            )
+        )
+        or 0,
+        compensation_to_approve=len(
+            service.compensation_to_approve(
+                session, today, compensation, automatic=automation.auto_resolution
+            )
+        ),
     )
 
 

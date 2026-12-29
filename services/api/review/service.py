@@ -20,6 +20,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from services.api.audit import record_event
+from services.api.cases.compensation import (
+    CompensationStatus,
+    compensation_view,
+    unpaid_cases,
+)
 from services.api.cases.service import CaseError
 from services.api.cases.state_machine import move_case
 from services.api.enums import (
@@ -42,7 +47,12 @@ from services.api.models import (
 )
 from services.masking import mask_card_numbers
 from services.payments.client import PaymentsClient
-from services.rules.config_loader import ReviewConfig, StaffMember, TierConfig
+from services.rules.config_loader import (
+    CompensationConfig,
+    ReviewConfig,
+    StaffMember,
+    TierConfig,
+)
 from services.rules.credits import approvals_needed
 
 S = DisputeState
@@ -489,6 +499,63 @@ def _approve(
     return DecisionResult("APPROVED", "Approved and credited to the customer.")
 
 
+def compensation_to_approve(
+    session: Session, today: date, config: CompensationConfig, *, automatic: bool
+) -> set[int]:
+    """Ids of approved late cases whose compensation waits for an analyst."""
+    return {
+        d.id
+        for d in unpaid_cases(session, config)
+        if (v := compensation_view(session, d, today, config, automatic=automatic))
+        and v.status is CompensationStatus.NEEDS_ANALYST
+    }
+
+
+def approve_compensation(
+    session: Session,
+    case_id: str,
+    staff: StaffMember,
+    *,
+    today: date,
+    config: CompensationConfig,
+    automatic: bool,
+    payments: PaymentsClient,
+) -> DecisionResult:
+    """An analyst approves late-case compensation the job may not pay by itself. The amount comes
+    from the rules, never from the analyst, and payments works it out again."""
+    dispute = get_case(session, case_id)
+    view = compensation_view(session, dispute, today, config, automatic=automatic)
+    waiting = (CompensationStatus.NEEDS_ANALYST, CompensationStatus.POSTING)
+    if view is None or view.status not in waiting:
+        raise CaseError("NO_COMPENSATION_TO_APPROVE", "No compensation is waiting for approval.")
+    body = {
+        "case_id": case_id,
+        "credit_type": CreditType.TAT_COMPENSATION.value,
+        "amount_paise": view.amount_paise,
+        "requested_by_type": ActorType.HUMAN.value,
+        "requested_by": staff.id,
+        "rationale": f"Compensation for {view.late_days} late day(s), approved by analyst",
+    }
+    session.rollback()  # hold nothing open while payments works
+    try:
+        result = payments.request_credit(body)
+    except httpx.HTTPError:
+        raise CaseError(
+            "PAYMENTS_UNAVAILABLE", "Payments did not answer. Try again: it is never paid twice.",
+            status=503,
+        ) from None  # fmt: skip
+    if result["outcome"] == "REFUSED":
+        reasons = ", ".join(result["reasons"])
+        raise CaseError("CREDIT_REFUSED", f"Payments refused the compensation ({reasons}).")
+    if result["outcome"] == "PENDING":
+        return DecisionResult(
+            "CREDIT_PENDING",
+            "The compensation has started but the ledger hasn't confirmed it. It will finish by "
+            "itself and will not be paid twice.",
+        )
+    return DecisionResult("COMPENSATED", "Compensation approved and credited to the customer.")
+
+
 def _approval_amount(session: Session, dispute: Dispute) -> int:
     """The rest of the disputed amount; on a retry, the amount of the credit already started."""
     started = session.scalar(
@@ -501,7 +568,10 @@ def _approval_amount(session: Session, dispute: Dispute) -> int:
     if started:
         return int(started)
     credited = session.scalar(
-        select(func.sum(Credit.amount_paise)).where(Credit.dispute_id == dispute.id)
+        select(func.sum(Credit.amount_paise)).where(
+            Credit.dispute_id == dispute.id,
+            Credit.credit_type != CreditType.TAT_COMPENSATION,
+        )
     )
     remaining = dispute.disputed_amount_paise - int(credited or 0)
     if remaining <= 0:

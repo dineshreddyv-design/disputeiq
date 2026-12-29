@@ -4,7 +4,8 @@ import { useSyncExternalStore } from "react";
 
 /** Demo sign-in only (no real login in the MVP): the chosen persona lives in this browser. */
 export type Persona =
-  { kind: "customer" } | { kind: "staff"; id: string; name: string; role: "ANALYST" | "OPS" };
+  | { kind: "customer"; memberId?: number }
+  | { kind: "staff"; id: string; name: string; role: "ANALYST" | "OPS" };
 
 const KEY = "disputeiq.persona";
 const listeners = new Set<() => void>();
@@ -41,6 +42,18 @@ export function usePersona(): Persona | null | undefined {
     return JSON.parse(raw) as Persona;
   } catch {
     return null;
+  }
+}
+
+/** Whose accounts the customer screens show. Rahul M. unless another customer signed in. */
+const DEFAULT_MEMBER_ID = Number(process.env.NEXT_PUBLIC_DEMO_MEMBER_ID ?? 1);
+
+export function currentMemberId(): number {
+  try {
+    const p = JSON.parse(read() ?? "null") as Persona | null;
+    return p?.kind === "customer" ? (p.memberId ?? DEFAULT_MEMBER_ID) : DEFAULT_MEMBER_ID;
+  } catch {
+    return DEFAULT_MEMBER_ID;
   }
 }
 

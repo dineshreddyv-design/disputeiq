@@ -248,6 +248,7 @@ class Credit(Base):
     business_date: Mapped[date] = mapped_column(Date, index=True)  # "today" when requested
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    posted_on: Mapped[date | None] = mapped_column(Date)  # business date the ledger confirmed it
 
     dispute: Mapped[Dispute] = relationship()
 
@@ -263,6 +264,8 @@ class AutoCreditBudgetDay(Base):
 
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     used_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Automatic late-case compensation that day: its own limit (compensation.yaml), counted apart.
+    compensation_used_paise: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
 
 
 class LedgerPosting(Base):

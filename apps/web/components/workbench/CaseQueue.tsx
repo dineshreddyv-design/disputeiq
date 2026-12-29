@@ -13,6 +13,11 @@ import { fetchQueue, type QueueItem } from "@/lib/review";
 const VIEWS = [
   { id: "decision", label: "Needs decision", params: { state: "DECISION_PENDING" } },
   { id: "customer", label: "Awaiting customer", params: { state: "AWAITING_CUSTOMER" } },
+  {
+    id: "compensation",
+    label: "Compensation to approve",
+    params: { compensation_waiting: "true" },
+  },
   { id: "open", label: "All open", params: { open_only: "true" } },
   { id: "all", label: "All cases", params: {} },
 ] as const;

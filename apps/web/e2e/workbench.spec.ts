@@ -38,7 +38,10 @@ async function fileDispute(
   return (await res.json()).case_id;
 }
 
-async function signIn(page: Page, who: "Analyst" | "Second analyst" | "Ops" | "Customer") {
+async function signIn(
+  page: Page,
+  who: "Analyst" | "Second analyst" | "Ops" | "Customer" | "Second customer",
+) {
   await page.goto("/");
   await page.getByRole("button", { name: new RegExp(`^${who}\\b`) }).click();
 }
@@ -162,6 +165,34 @@ test("analyst asks for information, customer replies, analyst declines", async (
   await expect(page.getByTestId("outcome")).toContainText(
     "the payment went through and the merchant received it",
   );
+});
+
+test("late cases: small compensation is automatic, large needs an analyst", async ({ page }) => {
+  // Priya's first case was 6 days late: the deadline check pays ₹600 with no one stepping in.
+  await signIn(page, "Second customer");
+  await page.getByText("IRCTC").click();
+  await expect(page.getByTestId("case-id")).toHaveText("DSP-2026-001041");
+  const notice = page.getByTestId("late-notice");
+  await expect(async () => {
+    await page.reload();
+    await expect(notice).toContainText("also credited ₹600.00 compensation", { timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByTestId("credited")).toHaveText("₹1,450.00");
+  await page.screenshot({ path: "../../docs/screenshots/late-compensation.png" });
+
+  // Her other case was 35 days late: ₹3,500 is above the automatic limit.
+  await signIn(page, "Analyst");
+  await expect(page.getByTestId("signed-in-as")).toContainText("Asha Rao");
+  await page.goto("/review?view=compensation");
+  await expect(page.getByTestId("queue-row")).toHaveCount(1);
+  await page.getByTestId("queue-row").getByRole("link").click();
+  const panel = page.getByTestId("compensation-panel");
+  await expect(panel).toContainText("35 days late");
+  await page.screenshot({ path: "../../docs/screenshots/compensation-approval.png" });
+  await panel.getByRole("button", { name: "Approve ₹3,500.00 compensation" }).click();
+  await expect(panel).toContainText("Paid.");
+  await page.goto("/review?view=compensation");
+  await expect(page.getByText("No cases match")).toBeVisible();
 });
 
 test("ops dashboard and sign-in rules", async ({ page }) => {

@@ -260,5 +260,5 @@ def test_human_approval_needs_decision_pending() -> None:
     assert "CASE_STATE_WITHDRAWN" in blocked(HUMAN, case_state=DisputeState.WITHDRAWN)
 
 
-def test_tat_compensation_is_not_enabled_yet() -> None:
+def test_compensation_needs_its_own_config() -> None:
     assert "CREDIT_TYPE_NOT_ENABLED" in blocked(HUMAN, credit_type=CreditType.TAT_COMPENSATION)

@@ -19,6 +19,7 @@ from services.agent.claude_cli import UsageLimitError
 from services.agent.evidence import HttpMocksReader
 from services.agent.pipeline import Deps, HttpPaymentsClient, cases_needing_work, process_case
 from services.api.db import SessionLocal
+from services.http import service_client
 from services.rules.config_loader import automation_config, tier_config
 from services.settings import get_settings
 
@@ -64,8 +65,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = get_settings()
     with (
-        httpx.Client(base_url=settings.payments_url, timeout=30.0) as payments,
-        httpx.Client(base_url=settings.mocks_url, timeout=10.0) as mocks,
+        service_client(settings.payments_url, 30.0) as payments,
+        service_client(settings.mocks_url, 10.0) as mocks,
     ):
         make_deps = _live_deps(payments, mocks)
         log.info("worker started (auto-resolution %s)",

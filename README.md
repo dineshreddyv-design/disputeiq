@@ -18,7 +18,7 @@ Open PowerShell in this folder:
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # one time only, allows the scripts to run
 .\scripts\setup.ps1     # one time: installs everything
 .\scripts\seed.ps1      # builds the local database with synthetic data
-.\scripts\up.ps1        # starts api, mocks, payments, the case worker and web
+.\scripts\up.ps1        # starts api, mocks, payments, the case worker, the deadline check and web
 .\scripts\down.ps1      # stops them
 .\scripts\test.ps1      # runs all tests
 .\scripts\lint.ps1      # style checks
@@ -40,6 +40,7 @@ apps/web            Next.js customer / reviewer / ops UI
 services/api        FastAPI + SQLAlchemy + Alembic (SQLite locally)
 services/rules      Pure-Python rules, YAML thresholds in services/rules/config
 services/payments   The only writer to the mock ledgers
+services/scheduler  Hourly check for late cases and compensation
 services/agent      Claude tool-use agents (later sprint)
 services/mocks      Mock card-ledger, CBS, UDIR, card network, merchant inbox
 data/seed           Synthetic seed data
@@ -130,9 +131,27 @@ propose as **Analyst**, confirm as **Second analyst**.
 To start the demo from scratch: `.\scripts\down.ps1`, delete `data\disputeiq.db`, then
 `.\scripts\seed.ps1` and `.\scripts\up.ps1`.
 
+## What works (Sprint 3, in progress)
+### Step 1: late-case compensation
+- When a failed-payment case is approved after its resolve-by date, the customer gets **₹100 for each late day**,
+  on top of the refund and without asking. It is paid once, up to the day the refund was posted.
+- An hourly check (`services/scheduler/tat_job.py`, started by `up.ps1`) marks late cases in the audit log and asks
+  payments for the money. Declined and withdrawn cases get nothing.
+- Up to ₹3,000 a case and ₹50,000 a day are automatic. Above ₹3,000, or with automatic resolution off, an analyst
+  approves it. Settings: `services/rules/config/compensation.yaml`.
+- Where to see it: Track case, the analyst case view, the **Compensation to approve** queue and the ops dashboard.
+
+| Customer: late case | Analyst: compensation to approve |
+|---|---|
+| ![Late case](docs/screenshots/late-compensation.png) | ![Compensation](docs/screenshots/compensation-approval.png) |
+
+**Try it:** run `.\scripts\seed.ps1` once (it updates the database and adds two late cases), then
+`.\scripts\up.ps1`. Pick **Second customer** (Priya) and open **IRCTC**: ₹600 was paid automatically. Then pick
+**Analyst**, open **Compensation to approve** and approve ₹3,500 on her Flipkart case. To run the check straight
+away instead of waiting for the hour: `.\.venv\Scripts\python -m services.scheduler.tat_job --once`.
+
 ### Not in Sprint 2
-Merchant contact (not-received and recurring-after-cancel cases go to a human), the hourly TAT job and
-late-case compensation, the 60 labelled historical cases for agent evals, real login. All but real login are in
+Merchant contact (not-received and recurring-after-cancel cases go to a human), the 60 labelled historical cases for agent evals, real login. All but real login are in
 the [Sprint 3 plan](docs/sprints/SPRINT-3-PLAN.md).
 
 See `docs/CHANGELOG.md` for details.

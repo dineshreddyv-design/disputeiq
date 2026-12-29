@@ -4,7 +4,7 @@ The bank-side endpoints (queue, decide) arrive in step 6.
 """
 
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import JSONResponse
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from services.api.cases import service
 from services.api.cases.attachments import UploadedFile
+from services.api.cases.compensation import CompensationStatus, compensation_view
 from services.api.cases.service import CaseError, SubmitRequest
 from services.api.db import get_session
 from services.api.enums import (
@@ -29,6 +30,8 @@ from services.rules.config_loader import (
     DisputeFormConfig,
     EligibilityConfig,
     TatConfig,
+    automation_config,
+    compensation_config,
     dispute_form_config,
     review_config,
     tat_config,
@@ -114,6 +117,14 @@ class CaseSummaryOut(BaseModel):
     transaction: CaseTransactionOut
 
 
+class CompensationOut(BaseModel):
+    """Late-case compensation as the member sees it: possible, on its way, or paid."""
+
+    status: Literal["ACCRUING", "ON_ITS_WAY", "PAID"]
+    late_days: int
+    amount_paise: int
+
+
 class CaseDetailOut(CaseSummaryOut):
     description: str | None
     tier: int | None
@@ -123,6 +134,8 @@ class CaseDetailOut(CaseSummaryOut):
     attachments: list[AttachmentOut]
     info_request: InfoRequestOut | None  # the bank's question, while waiting for the member
     decline_reason: str | None  # in the member's words, when declined
+    overdue: bool  # still open after the resolve-by date
+    compensation: CompensationOut | None
 
 
 class AttachmentRulesOut(BaseModel):
@@ -210,7 +223,24 @@ def _decline_reason(session: Session, d: Dispute) -> str | None:
     return reason.customer if reason else None
 
 
-def _detail(session: Session, d: Dispute) -> CaseDetailOut:
+def _compensation(session: Session, d: Dispute, today: date) -> CompensationOut | None:
+    view = compensation_view(
+        session,
+        d,
+        today,
+        compensation_config(),
+        automatic=automation_config().auto_resolution,
+    )
+    if view is None:
+        return None
+    status = view.status.value if view.status in _SHOWN_AS_IS else "ON_ITS_WAY"
+    return CompensationOut(status=status, late_days=view.late_days, amount_paise=view.amount_paise)
+
+
+_SHOWN_AS_IS = (CompensationStatus.ACCRUING, CompensationStatus.PAID)
+
+
+def _detail(session: Session, d: Dispute, today: date) -> CaseDetailOut:
     return CaseDetailOut(
         **_summary(d),
         description=d.customer_description,
@@ -224,6 +254,8 @@ def _detail(session: Session, d: Dispute) -> CaseDetailOut:
         ],
         info_request=_info_request(session, d),
         decline_reason=_decline_reason(session, d),
+        overdue=service.is_open(d) and d.tat_due_date < today,
+        compensation=_compensation(session, d, today),
     )
 
 
@@ -288,7 +320,7 @@ def submit(
         return _error(exc)
     if not result.created:
         response.status_code = 200
-    return _detail(session, dispute)
+    return _detail(session, dispute, today)
 
 
 @router.get("/members/{member_id}/disputes", response_model=CaseListOut)
@@ -302,10 +334,13 @@ def list_disputes(member_id: int, session: Annotated[Session, Depends(get_sessio
     "/members/{member_id}/disputes/{case_id}", response_model=CaseDetailOut, responses=_ERRORS
 )
 def get_dispute(
-    member_id: int, case_id: str, session: Annotated[Session, Depends(get_session)]
+    member_id: int,
+    case_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    today: Annotated[date, Depends(get_today)],
 ) -> CaseDetailOut | JSONResponse:
     try:
-        return _detail(session, service.get_member_dispute(session, member_id, case_id))
+        return _detail(session, service.get_member_dispute(session, member_id, case_id), today)
     except CaseError as exc:
         return _error(exc)
 
@@ -316,10 +351,13 @@ def get_dispute(
     responses=_ERRORS,
 )
 def withdraw(
-    member_id: int, case_id: str, session: Annotated[Session, Depends(get_session)]
+    member_id: int,
+    case_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    today: Annotated[date, Depends(get_today)],
 ) -> CaseDetailOut | JSONResponse:
     try:
-        return _detail(session, service.withdraw_dispute(session, member_id, case_id))
+        return _detail(session, service.withdraw_dispute(session, member_id, case_id), today)
     except CaseError as exc:
         return _error(exc)
 
@@ -339,6 +377,7 @@ def reply(
     case_id: str,
     body: ReplyIn,
     session: Annotated[Session, Depends(get_session)],
+    today: Annotated[date, Depends(get_today)],
     form: Annotated[DisputeFormConfig, Depends(get_dispute_form_config)],
 ) -> CaseDetailOut | JSONResponse:
     """Answer the bank's request for information (only while the case is waiting for it)."""
@@ -349,4 +388,4 @@ def reply(
         )
     except CaseError as exc:
         return _error(exc)
-    return _detail(session, dispute)
+    return _detail(session, dispute, today)

@@ -1,5 +1,21 @@
 # Changelog
 
+## Sprint 3 (in progress)
+### Step 1: Late-case compensation
+- `services/rules/compensation.py` (pure) and `services/rules/config/compensation.yaml`: ₹100 a late day for
+  `FAILED_TXN`; automatic up to ₹3,000 a case and ₹50,000 a day.
+- Payments: `TAT_COMPENSATION` is on. Payments works out the amount itself and refuses any other. Only the deadline
+  job, or an analyst, may ask. It has its own daily total, is paid once per payment, and is kept out of the refund cap
+  and out of `credited_amount_paise`.
+- `services/scheduler/tat_job.py`: hourly; `--once` for one round. Retries after a minute if payments is unreachable.
+  Audit events: `TAT_BREACHED`, `COMPENSATION_NEEDS_APPROVAL` (each once per case).
+- Workbench: `POST /review/cases/{id}/approve-compensation`, a "Compensation to approve" queue, ops figures.
+- Customer: Track case says when a case is late and what compensation is due or paid. New demo sign-in: Priya S.
+- Migration `0007`: `credits.posted_on` (late days are counted to it), `auto_credit_budget_days.compensation_used_paise`.
+- Fix: approvals were slow because each one reloaded the computer's certificates (4-5 s each time on the dev machine).
+  `services/http.py` skips that for plain `http://` addresses; `https://` is still fully checked.
+- `data/seed/demo_late_cases.py`: two late cases for Priya, only ever added, never overwritten.
+
 ## After Sprint 2
 - Dispute windows confirmed by the product owner (2026-12-29): cards 120 days, UPI 30 days. Values unchanged;
   no longer placeholders.

@@ -1,0 +1,12 @@
+# Late-case compensation (Sprint 3 step 1), agreed by the product owner on 2026-12-29.
+# Paid once, in full, when a late case is approved. Declined or withdrawn cases get nothing.
+# Late days = the day the refund was posted minus the case's resolve-by date.
+
+per_day_inr: 100
+reason_codes: [FAILED_TXN]
+max_auto_per_case_inr: 3000         # above this an analyst approves it
+daily_budget_inr: 50000             # automatic compensation, all members together, per calendar day
+
+# The background job (services/scheduler/tat_job.py).
+check_every_minutes: 60
+retry_after_failure_minutes: 1      # payments was unreachable: try again sooner

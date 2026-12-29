@@ -86,7 +86,8 @@ The customer's own words are never enough.
 | Resolve-by date, all other reasons | 30 days after filing | 29 Dec 2026 |
 | Repeat disputer | 3 earlier disputes in 90 days | 28 Dec 2026 |
 
-**Late failed payments:** ₹100 for each day past the resolve-by date, paid without the customer asking. Sprint 3.
+**Late failed payments:** ₹100 for each day past the resolve-by date, paid without the customer asking, once the case
+is approved. Automatic up to ₹3,000 a case and ₹50,000 a day; above ₹3,000 an analyst approves it.
 
 These are demo values. They have not been checked against current RBI, NPCI or card network rules; a real bank
 would have to do that. One known simplification: the clock starts when the customer files, not on the payment date.
@@ -97,7 +98,8 @@ would have to do that. One known simplification: the clock starts when the custo
 | Transactions list, filing, tracking, withdrawing, replying | Built |
 | Tier rules, payments, automatic resolution | Built |
 | Analyst queue, case view, two-analyst approval, ops dashboard | Built |
-| Late-case compensation, merchant contact | Sprint 3 |
+| Late-case compensation | Built |
+| Merchant contact | Sprint 3 |
 | Detecting complaints, vulnerability, legal or Ombudsman mentions | Sprint 3. The rules exist, but nothing detects these yet |
 | AI accuracy test on 60 labelled cases | Sprint 3. Only 5 examples have been tested so far |
 | Card network contact, reopening a case, real login | Not planned yet |

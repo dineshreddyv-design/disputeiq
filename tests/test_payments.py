@@ -558,7 +558,7 @@ def test_budget_taken_by_someone_else_after_the_checks_is_refused(db, ledger, mo
     limit = CFG.tier0.daily_budget_paise
     real_take = payments_service._take_budget
 
-    def spent_elsewhere_then_take(session, day, amount, limit_):
+    def spent_elsewhere_then_take(session, credit_type, day, amount, limit_):
         # On SQLite another connection can't write while we hold the lock, so the other
         # member's spend is written through this connection, after our checks ran.
         session.execute(
@@ -566,7 +566,7 @@ def test_budget_taken_by_someone_else_after_the_checks_is_refused(db, ledger, mo
             .where(AutoCreditBudgetDay.day == day)
             .values(used_paise=limit)
         )
-        return real_take(session, day, amount, limit_)
+        return real_take(session, credit_type, day, amount, limit_)
 
     monkeypatch.setattr(payments_service, "_take_budget", spent_elsewhere_then_take)
     result = pay(db, ledger, case)

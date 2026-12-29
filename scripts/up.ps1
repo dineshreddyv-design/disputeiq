@@ -1,4 +1,4 @@
-# Start API (8000), mocks (8100), payments (8200), the case worker and web (3000), each in its own window. Stop them with .\scripts\down.ps1
+# Start API (8000), mocks (8100), payments (8200), the case worker, the hourly deadline check and web (3000), each in its own window. Stop them with .\scripts\down.ps1
 . "$PSScriptRoot\_common.ps1"
 Assert-Venv
 New-Item -ItemType Directory -Force $RunDir | Out-Null
@@ -16,6 +16,7 @@ Start-Window 'api'   $Root "& '$Py' -m uvicorn services.api.main:app --port 8000
 Start-Window 'mocks' $Root "& '$Py' -m uvicorn services.mocks.main:app --port 8100 --reload"
 Start-Window 'payments' $Root "& '$Py' -m uvicorn services.payments.main:app --port 8200 --reload"
 Start-Window 'worker' $Root "& '$Py' -m services.agent.worker"
+Start-Window 'deadlines' $Root "& '$Py' -m services.scheduler.tat_job"
 
 if ((Test-Npm) -and (Test-WebApp)) {
     Start-Window 'web' $WebDir 'npm run dev'

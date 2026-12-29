@@ -61,6 +61,8 @@ const RULE_REASONS: Record<string, string> = {
   OMBUDSMAN: "Ombudsman involved",
   COMPLAINT: "Complaint",
   VULNERABILITY: "Vulnerable customer",
+  COMPENSATION_DAILY_BUDGET_EXHAUSTED: "Daily compensation budget used up: tried again tomorrow",
+  COMPENSATION_NEEDS_ANALYST: "Compensation above the automatic limit",
 };
 
 export function ruleReason(code: string): string {

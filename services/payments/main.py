@@ -8,16 +8,21 @@ MVP: no service-to-service authentication; the caller states who it is and the r
 from collections.abc import Iterator
 from datetime import date
 
-import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from services.api.db import get_session
 from services.api.enums import ActorType, CreditType
+from services.http import service_client
 from services.payments.ledger_client import HttpLedgerClient, LedgerClient
 from services.payments.service import CreditRequest, Outcome, request_credit
-from services.rules.config_loader import TierConfig, tier_config
+from services.rules.config_loader import (
+    CompensationConfig,
+    TierConfig,
+    compensation_config,
+    tier_config,
+)
 from services.rules.tiering import AgentOutcome, AgentRecommendation, Signal
 from services.settings import get_settings
 
@@ -61,8 +66,12 @@ def get_tier_config() -> TierConfig:
     return tier_config()
 
 
+def get_compensation_config() -> CompensationConfig:
+    return compensation_config()
+
+
 def get_ledger() -> Iterator[LedgerClient]:
-    with httpx.Client(base_url=get_settings().mocks_url, timeout=10.0) as http:
+    with service_client(get_settings().mocks_url, 10.0) as http:
         yield HttpLedgerClient(http)
 
 
@@ -77,6 +86,7 @@ def post_credit(
     session: Session = Depends(get_session),
     today: date = Depends(get_today),
     config: TierConfig = Depends(get_tier_config),
+    compensation: CompensationConfig = Depends(get_compensation_config),
     ledger: LedgerClient = Depends(get_ledger),
 ) -> CreditOut:
     rec = body.recommendation
@@ -96,7 +106,9 @@ def post_credit(
         approvers=tuple(body.approvers),
         rationale=body.rationale,
     )
-    result = request_credit(session, req, today=today, config=config, ledger=ledger)
+    result = request_credit(
+        session, req, today=today, config=config, ledger=ledger, compensation=compensation
+    )
     return CreditOut(
         outcome=result.outcome,
         case_id=result.case_id,
