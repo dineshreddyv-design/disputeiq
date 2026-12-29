@@ -1,5 +1,11 @@
 # Changelog
 
+## After Sprint 2
+- Dispute windows confirmed by the product owner (2026-12-29): cards 120 days, UPI 30 days. Values unchanged;
+  no longer placeholders.
+- Resolve-by dates confirmed (2026-12-29): 30 days for every reason except failed payments (5 days). Values unchanged.
+- Added `docs/PRD.md` and the Sprint 3 plan, `docs/sprints/SPRINT-3-PLAN.md`.
+
 ## Sprint 2 (complete)
 ### Prep: first AI step
 - `services/agent/classify.py`: classifies one dispute (FRAUD, DUPLICATE_CHARGE, GOODS_NOT_RECEIVED,

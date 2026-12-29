@@ -4,7 +4,7 @@ Agentic transaction dispute management for an Indian retail bank (portfolio proj
 Members dispute credit card, debit card and UPI transactions from one list; AI agents investigate and recommend;
 deterministic rules decide tiers and are the only thing that moves money. **All bank systems are mocks and all data is synthetic.**
 
-See `CLAUDE.md` for the rules of the project and `docs/sprints/` for sprint scope.
+See `docs/PRD.md` for the product, `CLAUDE.md` for the rules of the project and `docs/sprints/` for sprint scope.
 
 ## Prerequisites (Windows)
 - Python 3.12 (`py -3.12 --version`)
@@ -54,7 +54,7 @@ scripts             PowerShell scripts
   **Dispute open** (links to the case), *Pending* (not settled yet) or *Past window* (too old).
 - **API** `GET /members/{id}/transactions?instrument=&q=&cursor=&limit=`, with dispute eligibility decided by
   `services/rules/eligibility.py` using windows from `services/rules/config/eligibility.yaml`
-  (**placeholder values** until the PRD numbers arrive).
+  (cards 120 days, UPI 30 days).
 - **Mock bank systems**: card ledger and core banking (UPI) at http://localhost:8100/docs.
 - **Database**: SQLite with an append-only audit log; 500 synthetic transactions for 3 members.
 
@@ -123,20 +123,16 @@ Staff names, decline reasons and message templates live in `services/rules/confi
    Track case now shows the ₹30,000 credit.
 5. Pick **Ops** to see the numbers move.
 
-Note: the repeat-disputer rule is still a placeholder (3 earlier disputes in 90 days moves later cases to
-Tier 3, two analysts). Rahul reaches it by his 4th dispute in a demo, which shows the maker-checker flow:
+Note: the repeat-disputer rule (3 earlier disputes in 90 days) moves later cases to
+Tier 3 (two analysts). Rahul reaches it by his 4th dispute in a demo, which shows the maker-checker flow:
 propose as **Analyst**, confirm as **Second analyst**.
 
 To start the demo from scratch: `.\scripts\down.ps1`, delete `data\disputeiq.db`, then
 `.\scripts\seed.ps1` and `.\scripts\up.ps1`.
 
-### Still placeholders (waiting for PRD values)
-- Dispute windows in `services/rules/config/eligibility.yaml` (cards 120 days, UPI 30).
-- Due dates for every reason except failed transactions in `services/rules/config/tat.yaml`.
-- The repeat-disputer definition in `services/rules/config/tiers.yaml`.
-
 ### Not in Sprint 2
 Merchant contact (not-received and recurring-after-cancel cases go to a human), the hourly TAT job and
-late-case compensation, the 60 labelled historical cases for agent evals, real login.
+late-case compensation, the 60 labelled historical cases for agent evals, real login. All but real login are in
+the [Sprint 3 plan](docs/sprints/SPRINT-3-PLAN.md).
 
 See `docs/CHANGELOG.md` for details.

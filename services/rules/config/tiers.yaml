@@ -20,6 +20,6 @@ tier2:                              # Human decides
 merchant_guard:
   max_disputes_per_day: 20          # more than this for one merchant in a day pauses auto-credit
 
-repeat_disputer:                    # PLACEHOLDER: replace with the PRD definition when available
+repeat_disputer:                    # kept by the product owner on 2026-12-28
   min_prior_disputes: 3             # this many earlier disputes ...
   window_days: 90                   # ... in the last 90 days makes a repeat disputer (Tier 3)
