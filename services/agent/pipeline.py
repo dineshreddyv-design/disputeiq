@@ -80,7 +80,12 @@ def process_case(session: Session, case_id: str, deps: Deps) -> DisputeState:
 
     classification = _classify(session, dispute, deps)
     signals = (
-        classifier_signals(classification.category.value, dispute.reason_code, deps.automation)
+        classifier_signals(
+            classification.category.value,
+            dispute.reason_code,
+            deps.automation,
+            classification.mentions,
+        )
         if classification
         else frozenset()
     )

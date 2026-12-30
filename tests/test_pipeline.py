@@ -34,6 +34,8 @@ from services.rules.config_loader import (
     tat_config,
     tier_config,
 )
+from services.rules.routing import classifier_signals
+from services.rules.tiering import Signal
 
 TODAY = date(2026, 11, 6)
 RAHUL, ARJUN = 1, 3
@@ -44,13 +46,20 @@ S = DisputeState
 
 
 class FakeClassifier:
-    def __init__(self, category: DisputeCategory, confidence: float = 0.95) -> None:
-        self.category, self.confidence = category, confidence
+    def __init__(
+        self,
+        category: DisputeCategory,
+        confidence: float = 0.95,
+        mentions: frozenset[Signal] = frozenset(),
+    ) -> None:
+        self.category, self.confidence, self.mentions = category, confidence, mentions
         self.calls: list[tuple[dict[str, Any], str]] = []
 
     def __call__(self, transaction: dict[str, Any], reason: str) -> Classification:
         self.calls.append((transaction, reason))
-        return Classification(self.category, self.confidence, "fake classifier")
+        return Classification(
+            self.category, self.confidence, "fake classifier", mentions=self.mentions
+        )
 
 
 class Failing:
@@ -196,7 +205,7 @@ def test_99_rupee_failed_upi_is_credited_instantly(db, deps) -> None:
     assert postings(db) == 1
     classified = event(db, cid, "CASE_CLASSIFIED")
     assert classified.outputs["category"] == "FAILED_UPI"
-    assert classified.inputs["prompt_version"] == "classify_v1"
+    assert classified.inputs["prompt_version"] == "classify_v2"
     assert event(db, cid, "TIER_DECIDED").outputs == {
         "tier": 0,
         "reasons": ["TIER0_ALL_CHECKS_PASSED"],
@@ -335,13 +344,60 @@ def test_fraud_label_goes_to_two_humans(db, deps) -> None:
     assert case(db, cid).tier == 3 and postings(db) == 0
 
 
-def test_recurring_after_cancel_always_goes_to_a_human(db, deps) -> None:
-    cid = file(db, txn(db, "Zepto", 99), ReasonCode.RECURRING_AFTER_CANCEL)
-    for category in DisputeCategory:
-        assert not automation_config().agrees(category.value, ReasonCode.RECURRING_AFTER_CANCEL)
-    assert run(db, cid, classified_as(deps, DisputeCategory.REFUND_NOT_RECEIVED)) is (
-        S.DECISION_PENDING
-    )
+def test_charged_after_cancel_agrees_but_still_needs_the_merchant(db, deps) -> None:
+    """The label now matches the member's reason, so the only thing missing is evidence."""
+    cid = file(db, txn(db, "Netflix", 649), ReasonCode.RECURRING_AFTER_CANCEL)
+    final = run(db, cid, classified_as(deps, DisputeCategory.CHARGED_AFTER_CANCEL))
+    assert final is S.DECISION_PENDING
+    assert states(db, cid) == ["TRIAGED", "INVESTIGATING", "DECISION_PENDING"]
+    assert event(db, cid, "EVIDENCE_CHECKED").outputs["findings"] == ["NEEDS_MERCHANT_CONFIRMATION"]
+    assert postings(db) == 0
+
+
+def test_only_charged_after_cancel_agrees_with_recurring() -> None:
+    agreeing = [
+        c for c in DisputeCategory
+        if automation_config().agrees(c.value, ReasonCode.RECURRING_AFTER_CANCEL)
+    ]  # fmt: skip
+    assert agreeing == [DisputeCategory.CHARGED_AFTER_CANCEL]
+
+
+MENTION_TIERS = [
+    (Signal.COMPLAINT, 2),
+    (Signal.VULNERABILITY, 2),
+    (Signal.LEGAL_OR_MEDIA, 3),
+    (Signal.OMBUDSMAN, 3),
+]
+
+
+@pytest.mark.parametrize(("mention", "tier"), MENTION_TIERS)
+@pytest.mark.parametrize(
+    ("merchant", "rupees", "reason", "category"),
+    [
+        ("Zepto", 99, ReasonCode.FAILED_TXN, DisputeCategory.FAILED_UPI),  # else Tier 0
+        ("Netflix", 649, ReasonCode.DUPLICATE_OR_WRONG_AMOUNT, DisputeCategory.DUPLICATE_CHARGE),
+    ],
+)
+def test_sensitive_mention_stops_an_automatic_credit(
+    db, deps, merchant, rupees, reason, category, mention, tier
+) -> None:
+    cid = file(db, txn(db, merchant, rupees), reason)
+    fake = FakeClassifier(category, mentions=frozenset({mention}))
+    assert run(db, cid, replace(deps, classify=fake)) is S.DECISION_PENDING
+    decided = event(db, cid, "TIER_DECIDED")
+    assert decided.outputs == {"tier": tier, "reasons": [mention.value]}
+    assert event(db, cid, "CASE_CLASSIFIED").outputs["mentions"] == [mention.value]
+    assert case(db, cid).tier == tier and postings(db) == 0
+
+
+def test_mentions_are_kept_when_the_label_is_fraud_or_disagrees() -> None:
+    cfg, vulnerable = automation_config(), frozenset({Signal.VULNERABILITY})
+    for category, extra in (
+        ("FRAUD", Signal.SUSPECTED_FRAUD), ("DUPLICATE_CHARGE", Signal.CONFLICTING_EVIDENCE),
+    ):  # fmt: skip
+        assert classifier_signals(category, ReasonCode.FAILED_TXN, cfg, vulnerable) == {
+            extra, Signal.VULNERABILITY,
+        }  # fmt: skip
 
 
 def test_classifier_failure_goes_to_a_human(db, deps) -> None:

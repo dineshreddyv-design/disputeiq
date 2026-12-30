@@ -37,6 +37,7 @@ log = logging.getLogger("disputeiq.e2e")
 def scripted_classifier(transaction: dict[str, Any], reason: str) -> Any:
     """Labels a dispute from keywords in the member's words: deterministic, instant, free."""
     from services.agent.classify import Classification, DisputeCategory
+    from services.rules.tiering import Signal
 
     text = reason.lower()
     if "not authorised" in text:
@@ -49,7 +50,8 @@ def scripted_classifier(transaction: dict[str, Any], reason: str) -> Any:
         category = DisputeCategory.REFUND_NOT_RECEIVED
     else:
         category = DisputeCategory.GOODS_NOT_RECEIVED
-    return Classification(category, 0.95, "Scripted label for browser tests")
+    mentions = frozenset({Signal.OMBUDSMAN} if "ombudsman" in text else ())
+    return Classification(category, 0.95, "Scripted label for browser tests", mentions=mentions)
 
 
 def _serve(app_path: str, port: int) -> threading.Thread:

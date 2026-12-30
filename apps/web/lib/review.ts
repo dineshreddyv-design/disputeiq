@@ -87,6 +87,7 @@ export interface ReviewCase {
         category: string;
         confidence: number;
         reason: string;
+        mentions?: string[]; // absent on cases classified before classify_v2
         prompt_version: string | null;
       }
     | { failed: true; error: string | null }

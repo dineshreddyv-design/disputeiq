@@ -31,7 +31,7 @@ async function fileDispute(
       transaction_id: txn.id,
       reason_code: reason,
       description,
-      idempotency_key: `e2e-${merchant}-${rupees}-${Date.now()}`,
+      idempotency_key: `e2e-${merchant.replace(/\W/g, "")}-${rupees}-${Date.now()}`,
     },
   });
   expect(res.status()).toBe(201);
@@ -123,6 +123,25 @@ test("Tier 3 needs a second analyst (maker-checker)", async ({ page, request }) 
   await expect(page.getByTestId("proposal")).toContainText("Asha Rao proposed: approve");
   await page.getByRole("button", { name: "Confirm and credit ₹649.00" }).click();
   await expect(page.getByRole("status")).toContainText("Approved and credited");
+});
+
+test("an Ombudsman mention stops an automatic credit and needs two analysts", async ({
+  page,
+  request,
+}) => {
+  // Without the mention, this refund would be approved automatically.
+  const caseId = await fileDispute(
+    request,
+    "Amazon.in",
+    10000,
+    "CREDIT_NOT_PROCESSED",
+    "My refund never arrived. I will write to the Ombudsman next.",
+  );
+  await signIn(page, "Analyst");
+  await openFromQueue(page, caseId);
+  await expect(page.getByTestId("mentions")).toContainText("Ombudsman involved");
+  await expect(page.getByTestId("rule-decision").first()).toContainText("Tier 3");
+  await expect(page.getByText("needs two different analysts")).toBeVisible();
 });
 
 test("analyst asks for information, customer replies, analyst declines", async ({

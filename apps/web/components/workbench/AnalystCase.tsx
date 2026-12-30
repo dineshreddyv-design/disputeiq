@@ -225,6 +225,11 @@ function AiAndRules({ c }: { c: ReviewCase }) {
               )}
             </p>
             <p className="mt-1 text-muted">“{cl.reason}”</p>
+            {(cl.mentions ?? []).length > 0 && (
+              <p className="mt-1 font-medium text-warning" data-testid="mentions">
+                Handle with care: {(cl.mentions ?? []).map(ruleReason).join(", ")}
+              </p>
+            )}
           </div>
         )}
       </div>

@@ -150,6 +150,11 @@ To start the demo from scratch: `.\scripts\down.ps1`, delete `data\disputeiq.db`
 **Analyst**, open **Compensation to approve** and approve ₹3,500 on her Flipkart case. To run the check straight
 away instead of waiting for the hour: `.\.venv\Scripts\python -m services.scheduler.tat_job --once`.
 
+### Step 2: better labels
+- The AI now recognises "charged after cancelling", and spots complaints, vulnerable customers, legal or media
+  threats and Ombudsman mentions. Those cases always go to a person, however small the amount.
+- Where to see it: the analyst case view shows "Handle with care" under the classifier's reason.
+
 ### Not in Sprint 2
 Merchant contact (not-received and recurring-after-cancel cases go to a human), the 60 labelled historical cases for agent evals, real login. All but real login are in
 the [Sprint 3 plan](docs/sprints/SPRINT-3-PLAN.md).

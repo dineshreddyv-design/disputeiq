@@ -100,8 +100,8 @@ would have to do that. One known simplification: the clock starts when the custo
 | Analyst queue, case view, two-analyst approval, ops dashboard | Built |
 | Late-case compensation | Built |
 | Merchant contact | Sprint 3 |
-| Detecting complaints, vulnerability, legal or Ombudsman mentions | Sprint 3. The rules exist, but nothing detects these yet |
-| AI accuracy test on 60 labelled cases | Sprint 3. Only 5 examples have been tested so far |
+| Detecting complaints, vulnerability, legal or Ombudsman mentions | Built, from the customer's first description only |
+| AI accuracy test on 60 labelled cases | Sprint 3. Only 12 examples have been tested so far |
 | Card network contact, reopening a case, real login | Not planned yet |
 
 Claude is called through the Claude Code command line on a subscription, so there are no paid API calls. `CLAUDE.md`

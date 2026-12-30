@@ -18,7 +18,13 @@ from services.api.models import (
     Member,
     Transaction,
 )
-from services.rules.tiering import AgentOutcome, AgentRecommendation, AutoCredit, TriageFacts
+from services.rules.tiering import (
+    AgentOutcome,
+    AgentRecommendation,
+    AutoCredit,
+    Signal,
+    TriageFacts,
+)
 
 
 def triage_facts(session: Session, dispute: Dispute, today: date) -> TriageFacts:
@@ -37,6 +43,7 @@ def triage_facts(session: Session, dispute: Dispute, today: date) -> TriageFacts
         prior_dispute_dates=_prior_dispute_dates(session, dispute),
         merchant_disputes_today=merchant_disputes_on(session, txn.merchant_id, today),
         auto_credit_used_today_paise=auto_credit_used_on(session, today),
+        signals=mentions_on_record(session, dispute),
     )
 
 
@@ -106,7 +113,14 @@ def recommendation_on_record(session: Session, dispute: Dispute) -> AgentRecomme
     complete = bool(evidence and evidence.get("complete"))
     confidence = tier1_confidence(float((classified or {}).get("confidence", 0.0)), complete)
     outcome = AgentOutcome.APPROVE if recommended is not None else AgentOutcome.DECLINE
-    return AgentRecommendation(outcome, confidence, complete)
+    return AgentRecommendation(outcome, confidence, complete, mentions_on_record(session, dispute))
+
+
+def mentions_on_record(session: Session, dispute: Dispute) -> frozenset[Signal]:
+    """Sensitive mentions in the latest classification, so payments refuses an automatic credit on
+    such a case even if its tier were wrong. Classifications before classify_v2 have none."""
+    classified = _latest_outputs(session, dispute.case_id, "CASE_CLASSIFIED")
+    return frozenset(Signal(m) for m in (classified or {}).get("mentions", []))
 
 
 def _latest_outputs(

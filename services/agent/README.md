@@ -1,7 +1,7 @@
 # agent
 AI steps and automatic resolution. Prompts in `prompts/*.md` (versioned), evals in `evals/`.
 
-- `classify.py`: labels a dispute (5 categories) with a confidence, via `claude -p` on the Claude
+- `classify.py`: labels a dispute (6 categories) with a confidence and sensitive mentions, via `claude -p` on the Claude
   subscription (no API key). Live eval: `.\.venv\Scripts\python -m services.agent.evals.run_classify`.
 - `pipeline.py`: what happens after a member files a dispute: classify, the rules pick the tier, then
   Tier 0 instant credit, Tier 1 evidence check + agent approval, or the human queue. Money only moves

@@ -16,6 +16,21 @@
   `services/http.py` skips that for plain `http://` addresses; `https://` is still fully checked.
 - `data/seed/demo_late_cases.py`: two late cases for Priya, only ever added, never overwritten.
 
+### Step 2: Better labels (classifier version 2)
+- `services/agent/prompts/classify_v2.md` (v1 is kept): new category `CHARGED_AFTER_CANCEL`, which agrees with
+  `RECURRING_AFTER_CANCEL`. Those cases no longer count as "classifier disagrees"; above the Tier 0 limit they
+  still go to a person until the merchant can be asked (step 4).
+- Effect on Tier 0: a "charged after cancelling" case of ₹100 or less can now get an instant credit, like every
+  other reason, if all Tier 0 checks pass.
+- The classifier also lists sensitive mentions: `COMPLAINT` and `VULNERABILITY` (Tier 2), `LEGAL_OR_MEDIA` and
+  `OMBUDSMAN` (Tier 3). They can only send a case to a person. A missing or unknown value counts as a failed
+  classification, so the case also goes to a person.
+- Payments reads the mentions from the audit log and refuses an automatic credit on such a case, whatever its tier.
+- Only the member's first description is read for mentions, not later replies to an analyst.
+- Analyst case view: "Handle with care" line under the classifier's reason.
+- Live check on 12 synthetic disputes (2026-12-30): 12/12 categories, 11/12 fully correct. The miss added
+  `COMPLAINT` next to `OMBUDSMAN`; the case goes to two analysts either way. The check runs 4 calls at a time.
+
 ## After Sprint 2
 - Dispute windows confirmed by the product owner (2026-12-29): cards 120 days, UPI 30 days. Values unchanged;
   no longer placeholders.

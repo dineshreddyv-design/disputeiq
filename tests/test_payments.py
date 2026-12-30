@@ -638,3 +638,44 @@ def test_http_bad_input_is_422(payments_client, bad: dict) -> None:
 
 def test_payments_health() -> None:
     assert TestClient(payments_app).get("/health").json() == {"status": "ok", "service": "payments"}
+
+
+# --- sensitive mentions (classify_v2): the second check -------------------------
+
+
+def mention_on_record(db: sessionmaker, case_id: str, mention: str) -> None:
+    with db() as s:
+        record_event(s, case_id=case_id, actor_type=ActorType.AGENT, actor_id="agent:test",
+                     action="CASE_CLASSIFIED",
+                     outputs={"confidence": 0.95, "mentions": [mention]})  # fmt: skip
+        s.commit()
+
+
+MENTIONS = ["COMPLAINT", "VULNERABILITY", "LEGAL_OR_MEDIA", "OMBUDSMAN"]
+
+
+@pytest.mark.parametrize("mention", MENTIONS)
+def test_instant_credit_refused_when_a_mention_is_on_record(db, ledger, mention) -> None:
+    """Even if the case was wrongly left in Tier 0, payments reads the audit log and refuses."""
+    case_id = open_case(db)
+    mention_on_record(db, case_id, mention)
+    result = pay(db, ledger, case_id)
+    assert result.outcome is Outcome.REFUSED and mention in result.reasons
+    assert count(db, LedgerPosting) == 0
+
+
+@pytest.mark.parametrize("mention", MENTIONS)
+def test_agent_credit_refused_when_a_mention_is_on_record(db, ledger, mention) -> None:
+    case_id = open_case(db, rupees=400, tier=1, state=DisputeState.DECISION_PENDING)
+    agent_on_record(db, case_id, APPROVE)
+    mention_on_record(db, case_id, mention)
+    result = pay(db, ledger, case_id, credit_type=CreditType.DISPUTE_APPROVED, rupees=400,
+                 actor=ActorType.AGENT, by="agent:resolver", recommendation=APPROVE)  # fmt: skip
+    assert result.outcome is Outcome.REFUSED and mention in result.reasons
+    assert count(db, LedgerPosting) == 0
+
+
+def test_an_analyst_can_still_approve_a_case_with_a_complaint(db, ledger) -> None:
+    case_id = open_case(db, rupees=400, tier=2, state=DisputeState.DECISION_PENDING)
+    mention_on_record(db, case_id, "COMPLAINT")
+    assert approve(db, ledger, case_id, 400).outcome is Outcome.POSTED
